@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sang TB StudyDesk · ISTQB CTFL</title>
+<meta name="description" content="Web luyện đề và theo dõi tiến độ ISTQB CTFL v4.0 — tự động lưu tiến độ.">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">ST</div>
+      <div>
+        <strong>Sang TB StudyDesk</strong>
+        <small>ISTQB · CTFL v4.0</small>
+      </div>
+    </div>
+    <nav class="nav" id="nav">
+      <button data-act="go" data-view="dashboard"><span class="ico">▦</span> Tổng quan</button>
+      <button data-act="go" data-view="exam"><span class="ico">▶</span> Làm đề <span class="badge" id="navExamBadge" hidden></span></button>
+      <button data-act="go" data-view="bank"><span class="ico">▤</span> Ngân hàng <span class="badge" id="navBankBadge"></span></button>
+      <button data-act="go" data-view="mistakes"><span class="ico">↻</span> Sổ lỗi sai <span class="badge" id="navMistakeBadge" hidden></span></button>
+      <button data-act="go" data-view="review"><span class="ico">◷</span> Ôn tập <span class="badge" id="navDueBadge" hidden></span></button>
+      <button data-act="go" data-view="progress"><span class="ico">▥</span> Tiến độ</button>
+      <button data-act="go" data-view="settings"><span class="ico">⚙</span> Dữ liệu &amp; cài đặt</button>
+    </nav>
+    <div class="sidefoot">
+      Tự động lưu sau mỗi thao tác.<br>Dữ liệu lưu trên trình duyệt này.
+      <div style="margin-top:8px"><button class="ghost sm" data-act="toggle-theme">◐ Đổi nền sáng/tối</button></div>
+    </div>
+  </aside>
+
+  <main>
+    <header class="top">
+      <div>
+        <div class="eyebrow" id="pageEyebrow">Study workspace</div>
+        <h1 id="pageTitle">Tổng quan học tập</h1>
+        <div class="subtitle" id="pageSub">Theo dõi hành trình chinh phục ISTQB Foundation.</div>
+      </div>
+      <div class="top-actions">
+        <button class="secondary" data-act="export">↓ Sao lưu</button>
+        <button data-act="quick-practice">Bắt đầu luyện ↗</button>
+      </div>
+    </header>
+
+    <div id="resumeSlot"></div>
+
+    <!-- ══════════ TỔNG QUAN ══════════ -->
+    <section class="view active" id="view-dashboard">
+      <div class="grid stats" id="dashStats"></div>
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head">
+            <h2>Độ sẵn sàng thi</h2>
+            <span class="pill" id="dashReadinessPill">—</span>
+          </div>
+          <div id="dashReadiness"></div>
+          <hr class="hr">
+          <div class="card-head" style="margin-bottom:8px"><h2>Mục tiêu hôm nay</h2></div>
+          <div id="dashGoal"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Việc nên làm</h2><span class="pill muted" id="dashToday"></span></div>
+          <div id="dashTasks"></div>
+          <div class="actions" style="margin-top:14px">
+            <button data-act="go" data-view="review">Ôn câu đến hạn</button>
+            <button class="secondary" data-act="quick-practice">Luyện nhanh 10 câu</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid two" style="margin-top:14px">
+        <div class="card">
+          <div class="card-head"><h2>Năng lực theo chương</h2><span class="pill muted">Chính xác · Độ phủ</span></div>
+          <div id="dashChapters"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Điểm các lần thi</h2><span class="pill" id="dashSeriesPill"></span></div>
+          <div id="dashChart"></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-head"><h2>Lịch sử luyện đề gần đây</h2><button class="ghost sm" data-act="go" data-view="progress">Xem tất cả →</button></div>
+        <div id="dashRecent"></div>
+      </div>
+    </section>
+
+    <!-- ══════════ LÀM ĐỀ ══════════ -->
+    <section class="view" id="view-exam">
+      <div id="examSetup">
+        <div class="card">
+          <div class="card-head">
+            <h2>Chọn chế độ luyện</h2>
+            <span class="pill" id="examPoolInfo"></span>
+          </div>
+          <div class="tabs" id="examModeTabs"></div>
+          <div id="examModePanel"></div>
+          <div class="actions" style="margin-top:16px">
+            <button id="startExamBtn" data-act="start-exam">Bắt đầu làm bài</button>
+            <span class="small" id="examStartHint"></span>
+          </div>
+        </div>
+      </div>
+      <div id="examRunner"></div>
+      <div id="examResult"></div>
+    </section>
+
+    <!-- ══════════ NGÂN HÀNG ══════════ -->
+    <section class="view" id="view-bank">
+      <div class="card">
+        <div class="card-head">
+          <h2>Ngân hàng câu hỏi</h2>
+          <span class="pill" id="bankCount"></span>
+        </div>
+        <div class="formgrid three">
+          <div class="field"><label>Tìm kiếm</label><input id="bankSearch" placeholder="Nhập từ khoá trong câu hỏi…" autocomplete="off"></div>
+          <div class="field"><label>Chương</label><select id="bankChapter"></select></div>
+          <div class="field"><label>Bộ đề</label><select id="bankExam"></select></div>
+        </div>
+        <div class="actions" style="margin-bottom:6px">
+          <button class="secondary sm" data-act="toggle-add-question">+ Thêm câu hỏi của bạn</button>
+          <button class="secondary sm" data-act="practice-filtered">Luyện các câu đang lọc</button>
+        </div>
+        <div id="addQuestionBox" hidden></div>
+        <div id="bankList" style="margin-top:10px"></div>
+      </div>
+    </section>
+
+    <!-- ══════════ SỔ LỖI ══════════ -->
+    <section class="view" id="view-mistakes">
+      <div class="card">
+        <div class="card-head">
+          <h2>Sổ lỗi sai</h2>
+          <span class="pill red" id="mistakeCount">0</span>
+        </div>
+        <div class="subtitle">Câu trả lời sai được lưu tự động. Ghi nguyên nhân để nhận diện lỗi lặp lại, rồi luyện lại đúng bộ câu này.</div>
+        <div class="actions" style="margin-top:12px">
+          <button data-act="practice-wrong">Luyện lại các câu chưa khắc phục</button>
+          <button class="secondary sm" data-act="filter-mistakes" data-f="open">Chưa khắc phục</button>
+          <button class="secondary sm" data-act="filter-mistakes" data-f="fixed">Đã khắc phục</button>
+          <button class="secondary sm" data-act="filter-mistakes" data-f="all">Tất cả</button>
+        </div>
+        <div id="mistakeList" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- ══════════ ÔN TẬP ══════════ -->
+    <section class="view" id="view-review">
+      <div class="card">
+        <div class="card-head">
+          <h2>Ôn tập cách quãng</h2>
+          <span class="pill" id="reviewDueLabel">0 đến hạn</span>
+        </div>
+        <div class="subtitle">Chu kỳ 1 → 3 → 7 → 14 → 30 ngày (Leitner). Trả lời đúng để lên hộp cao hơn, sai thì quay lại hộp 1.</div>
+        <div class="actions" style="margin-top:12px">
+          <button data-act="practice-due">Ôn ngay các câu đến hạn</button>
+          <button class="secondary sm" data-act="go" data-view="mistakes">Mở sổ lỗi sai</button>
+        </div>
+        <div id="reviewList" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- ══════════ TIẾN ĐỘ ══════════ -->
+    <section class="view" id="view-progress">
+      <div class="grid stats" id="progressStats"></div>
+      <div class="card">
+        <div class="card-head"><h2>Hoạt động 12 tuần</h2><span class="pill muted" id="heatPill"></span></div>
+        <div id="heatmap"></div>
+      </div>
+      <div class="grid two" style="margin-top:14px">
+        <div class="card">
+          <div class="card-head"><h2>Diễn biến điểm</h2><span class="pill muted">Mốc đạt 65%</span></div>
+          <div id="progressChart"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Câu hay sai</h2><span class="pill red">Cần chú ý</span></div>
+          <div id="hardList"></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-head">
+          <h2>Chi tiết các lần luyện</h2>
+          <div class="actions">
+            <button class="secondary sm" data-act="export-csv">Xuất CSV</button>
+            <button class="danger sm" data-act="clear-attempts">Xoá lịch sử</button>
+          </div>
+        </div>
+        <div id="attemptTable"></div>
+      </div>
+    </section>
+
+    <!-- ══════════ DỮ LIỆU & CÀI ĐẶT ══════════ -->
+    <section class="view" id="view-settings">
+      <div class="grid two">
+        <div class="card">
+          <h2 style="margin-top:0">Cài đặt học tập</h2>
+          <div class="formgrid">
+            <div class="field"><label>Ngưỡng đạt (%)</label><input type="number" id="setPassMark" min="1" max="100" step="1"></div>
+            <div class="field"><label>Mục tiêu câu/ngày</label><input type="number" id="setDailyGoal" min="1" max="500" step="1"></div>
+            <div class="field"><label>Thời gian thi thử (phút)</label><input type="number" id="setExamMinutes" min="5" max="240" step="5"></div>
+            <div class="field"><label>Giao diện</label><select id="setTheme"><option value="light">Sáng</option><option value="dark">Tối</option></select></div>
+          </div>
+          <div class="chk"><input type="checkbox" id="setInstant"><label for="setInstant">Hiện đáp án ngay khi chọn (chế độ luyện tập)</label></div>
+          <button class="sm" data-act="save-settings">Lưu cài đặt</button>
+        </div>
+        <div class="card">
+          <h2 style="margin-top:0">Sao lưu &amp; khôi phục</h2>
+          <p class="subtitle">Dữ liệu nằm trong localStorage của trình duyệt này. Xuất JSON định kỳ để tránh mất khi xoá dữ liệu trình duyệt hoặc đổi máy.</p>
+          <div class="actions">
+            <button data-act="export">Tải bản sao JSON</button>
+            <label class="secondary" style="padding:10px 14px;border-radius:10px;cursor:pointer;background:var(--blue-soft);color:var(--blue);font-weight:650">
+              <input type="file" id="importFile" accept=".json,application/json" hidden> Nhập bản sao JSON
+            </label>
+          </div>
+          <hr class="hr">
+          <div class="card-head" style="margin-bottom:8px"><h2>Tự động sao lưu</h2><span class="pill green" id="snapInfo">—</span></div>
+          <p class="subtitle" id="snapDetail">Hệ thống giữ 3 bản snapshot gần nhất.</p>
+          <div class="actions">
+            <button class="secondary sm" data-act="snapshot-now">Tạo snapshot</button>
+            <button class="secondary sm" data-act="restore-snapshot">Khôi phục snapshot gần nhất</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid two" style="margin-top:14px">
+        <div class="card">
+          <h2 style="margin-top:0">Ngân hàng câu hỏi</h2>
+          <p class="subtitle" id="bankInfo">—</p>
+          <div class="actions">
+            <button class="secondary sm" data-act="go" data-view="bank">Quản lý câu hỏi</button>
+            <button class="secondary sm" data-act="export-custom">Xuất câu hỏi tự thêm</button>
+          </div>
+          <div class="notice blue" style="margin-top:14px">
+            Thêm đề mới: copy file <code>.doc</code> vào <code>Bo_de/</code> hoặc <code>Theo_Chuong/</code> rồi chạy
+            <code>node tools/extract-bank.js</code>. Web có thêm câu hỏi mà không mất tiến độ.
+          </div>
+        </div>
+        <div class="card">
+          <h2 style="margin-top:0">Vùng nguy hiểm</h2>
+          <p class="subtitle">Thao tác không thể hoàn tác. Hãy sao lưu trước.</p>
+          <div class="actions" style="margin-top:12px">
+            <button class="danger sm" data-act="reset-progress">Xoá toàn bộ tiến độ</button>
+            <button class="danger sm" data-act="reset-all">Xoá tất cả dữ liệu</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="modal" id="imgModal">
+  <button class="close secondary" data-act="close-modal">Đóng ✕</button>
+  <img id="imgModalPic" alt="Hình của câu hỏi">
+</div>
+
+<script src="assets/core.js"></script>
+<script src="assets/bank.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

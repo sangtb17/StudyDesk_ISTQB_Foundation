@@ -1,0 +1,359 @@
+#!/usr/bin/env node
+/**
+ * domtest.js — smoke test giao diện với DOM giả lập (không cần npm/jsdom)
+ * Nạp core.js + bank.js + app.js, chạy các luồng chính và bắt lỗi runtime.
+ * Chạy: node tools/domtest.js
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const HTML = fs.readFileSync(path.join(ROOT, 'SangTB_StudyDesk_ISTQB.html'), 'utf8');
+
+let pass = 0;
+const fails = [];
+function ok(name, cond, extra) {
+  if (cond) { pass++; return; }
+  fails.push(name + (extra !== undefined ? ' → ' + JSON.stringify(extra) : ''));
+}
+
+/* ───── DOM giả lập ───── */
+const htmlIds = new Set();
+for (const m of HTML.matchAll(/\bid="([^"]+)"/g)) htmlIds.add(m[1]);
+
+const elements = new Map();
+const listeners = [];
+function el(tag, id) {
+  if (elements.has(id)) return elements.get(id);
+  const node = {
+    tagName: (tag || 'DIV').toUpperCase(),
+    id: id || '',
+    innerHTML: '',
+    textContent: '',
+    hidden: false,
+    checked: false,
+    value: '',
+    src: '',
+    files: [],
+    options: [],
+    style: {},
+    dataset: {},
+    children: [],
+    _classes: new Set(),
+    addEventListener() {},
+    removeEventListener() {},
+    appendChild(c) { this.children.push(c); return c; },
+    remove() {},
+    click() {},
+    focus() {},
+    closest() { return null; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    getAttribute(n) { return this[n] === undefined ? '' : this[n]; },
+    setAttribute(n, v) { this[n] = v; },
+    getBoundingClientRect() { return { top: 0, left: 0, width: 0, height: 0 }; }
+  };
+  node.classList = {
+    add: (c) => node._classes.add(c),
+    remove: (c) => node._classes.delete(c),
+    toggle: (c, f) => {
+      if (f === undefined) { node._classes.has(c) ? node._classes.delete(c) : node._classes.add(c); }
+      else if (f) node._classes.add(c); else node._classes.delete(c);
+    },
+    contains: (c) => node._classes.has(c)
+  };
+  elements.set(id, node);
+  return node;
+}
+
+htmlIds.forEach((id) => el('div', id));
+const views = ['dashboard', 'exam', 'bank', 'mistakes', 'review', 'progress', 'settings']
+  .map((v) => el('section', 'view-' + v));
+
+const documentStub = {
+  documentElement: { setAttribute() {}, getAttribute() { return 'light'; } },
+  body: el('body', '__body'),
+  activeElement: null,
+  hidden: false,
+  getElementById: (id) => elements.get(id) || el('div', id),
+  querySelector: (sel) => {
+    const id = (sel.match(/#([\w-]+)/) || [])[1];
+    if (id) return elements.get(id) || el('div', id);
+    return el('div', '__q_' + String(sel).replace(/\W/g, '_'));
+  },
+  querySelectorAll: (sel) => {
+    if (sel === '.view') return views;
+    return [];
+  },
+  createElement: (tag) => el(tag, '__created_' + Math.random()),
+  addEventListener: (type, fn) => { listeners.push({ type: type, fn: fn }); },
+  removeEventListener: () => {}
+};
+
+const store = new Map();
+const localStorageStub = {
+  getItem: (k) => (store.has(k) ? store.get(k) : null),
+  setItem: (k, v) => { store.set(k, String(v)); },
+  removeItem: (k) => { store.delete(k); },
+  clear: () => store.clear()
+};
+
+const sandbox = {
+  document: documentStub,
+  localStorage: localStorageStub,
+  console: console,
+  setTimeout: () => 0,
+  clearTimeout: () => {},
+  setInterval: () => 0,
+  clearInterval: () => {},
+  alert: (m) => { fails.push('alert(): ' + m); },
+  confirm: () => true,
+  location: { href: 'file:///test.html' },
+  scrollTo: () => {},
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  Date: Date,
+  Math: Math,
+  JSON: JSON,
+  Blob: function Blob(parts) { this.parts = parts; },
+  URL: { createObjectURL: () => 'blob:stub', revokeObjectURL() {} },
+  FileReader: function FileReader() { this.readAsText = () => { if (this.onload) this.onload(); }; },
+  navigator: { userAgent: 'node-domtest' },
+  encodeURIComponent: encodeURIComponent,
+  decodeURIComponent: decodeURIComponent,
+  isFinite: isFinite,
+  Number: Number,
+  String: String,
+  Object: Object,
+  Array: Array,
+  Set: Set,
+  Map: Map
+};
+sandbox.window = sandbox;      // trong trình duyệt window === globalThis
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+
+function load(file) {
+  const code = fs.readFileSync(path.join(ROOT, 'assets', file), 'utf8');
+  vm.runInContext(code, sandbox, { filename: file });
+}
+
+let bootError = null;
+try {
+  load('core.js');
+  load('bank.js');
+  load('app.js');
+} catch (e) {
+  bootError = e;
+}
+ok('nạp 3 file script không lỗi', !bootError, bootError && bootError.message);
+if (bootError) {
+  console.log('✖ boot error:', bootError && bootError.stack);
+  process.exit(1);
+}
+
+const T = sandbox.StudyDesk && sandbox.StudyDesk.__test;
+ok('StudyDesk.__test tồn tại', !!T);
+if (!T) {
+  console.log('✖ không lấy được hook kiểm thử');
+  process.exit(1);
+}
+
+function step(name, fn) {
+  try {
+    fn();
+  } catch (e) {
+    fails.push(name + ' → ' + e.message);
+  }
+}
+
+/* ───── mô phỏng sự kiện DOM thật ───── */
+function fire(type, target, extra) {
+  const evt = Object.assign({
+    type: type,
+    target: target,
+    preventDefault() {},
+    stopPropagation() {},
+    altKey: false, ctrlKey: false, metaKey: false, key: ''
+  }, extra || {});
+  listeners.filter((l) => l.type === type).forEach((l) => l.fn(evt));
+}
+
+function clickTarget(dataset, opts) {
+  opts = opts || {};
+  const node = {
+    tagName: opts.tag || 'BUTTON',
+    id: opts.id || '',
+    dataset: dataset || {},
+    style: {},
+    files: [],
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    getAttribute() { return ''; },
+    closest(sel) {
+      if (sel === '[data-act]') return dataset && dataset.act ? node : null;
+      if (String(sel).indexOf('data-view') >= 0) return dataset && dataset.view ? node : null;
+      return null;
+    }
+  };
+  return node;
+}
+
+function click(dataset, opts) {
+  fire('click', clickTarget(dataset, opts));
+}
+
+function key(k, opts) {
+  fire('keydown', clickTarget({}, { tag: 'BODY' }), Object.assign({ key: k }, opts || {}));
+}
+
+/* ═══════════ kịch bản kiểm thử ═══════════ */
+step('init()', () => T.init());
+if (fails.length) {
+  console.log('✖ Lỗi ngay khi khởi tạo:');
+  fails.forEach((f) => console.log('   - ' + f));
+  process.exit(1);
+}
+ok('Tổng quan render thẻ số liệu', (elements.get('dashStats').innerHTML || '').length > 50);
+ok('Độ sẵn sàng render', (elements.get('dashReadiness').innerHTML || '').indexOf('gauge') > 0);
+
+/* ═══ HỒI QUY: click nút điều hướng sidebar phải chuyển được view ═══ */
+click({ act: 'go', view: 'bank' });
+ok('Click "Ngân hàng" → chuyển view bank', T.getCur() === 'bank', T.getCur());
+click({ act: 'go', view: 'exam' });
+ok('Click "Làm đề" → chuyển view exam', T.getCur() === 'exam', T.getCur());
+click({ view: 'progress' });
+ok('Nav thiếu data-act vẫn chuyển view (fallback)', T.getCur() === 'progress', T.getCur());
+click({ act: 'go', view: 'mistakes' });
+ok('Click "Sổ lỗi sai" → view mistakes', T.getCur() === 'mistakes', T.getCur());
+click({ act: 'go', view: 'dashboard' });
+ok('Click "Tổng quan" → view dashboard', T.getCur() === 'dashboard', T.getCur());
+
+/* ═══ AUDIT TĨNH: mọi data-act đều phải có handler ═══ */
+const appSrc = fs.readFileSync(path.join(ROOT, 'assets', 'app.js'), 'utf8');
+const handled = new Set();
+for (const m of appSrc.matchAll(/case '([a-z0-9-]+)':/g)) handled.add(m[1]);
+handled.add('reason');           // textarea xử lý ở sự kiện change
+handled.add('zoom');             // click vào <img data-act="zoom">
+const usedActs = new Set();
+for (const m of HTML.matchAll(/data-act="([a-z0-9-]+)"/g)) usedActs.add(m[1]);
+for (const m of appSrc.matchAll(/data-act="([a-z0-9-]+)"/g)) usedActs.add(m[1]);
+const unhandled = Array.from(usedActs).filter((a) => !handled.has(a));
+ok('Mọi data-act trong HTML/JS đều có handler', unhandled.length === 0, unhandled);
+
+const buttonsNoAct = (HTML.match(/<button[^>]*>/g) || []).filter((b) => b.indexOf('data-act') < 0);
+ok('Không còn nút HTML nào thiếu data-act', buttonsNoAct.length === 0, buttonsNoAct);
+
+step('go(bank)', () => T.go('bank'));
+ok('Ngân hàng render danh sách', (elements.get('bankList').innerHTML || '').length > 200);
+ok('Ngân hàng đếm đúng số câu', (elements.get('bankCount').textContent || '').indexOf('/ 672') > 0,
+  elements.get('bankCount').textContent);
+ok('bankFilters trả đủ câu', T.bankFilters().length >= 600, T.bankFilters().length);
+
+step('go(exam)', () => T.go('exam'));
+ok('Pool info hiển thị số câu', /câu khả dụng/.test(elements.get('examPoolInfo').textContent || ''),
+  elements.get('examPoolInfo').textContent);
+
+step('setMode(exam) + setCount(10)', () => { T.setMode('exam'); T.setCount(10); T.renderExamSetup(); });
+step('startExam()', () => T.startExam());
+const sess = T.getSession();
+ok('Tạo session thi thử 10 câu', !!sess && sess.qids.length === 10, sess && sess.qids.length);
+ok('Thi thử có giới hạn thời gian', !!sess && sess.limitSec > 0, sess && sess.limitSec);
+ok('Runner render phương án', (elements.get('examRunner').innerHTML || '').indexOf('choice') > 0);
+
+const q0 = T.getSession() ? T.getSession().qids[0] : null;
+step('chooseAnswer(0)', () => T.chooseAnswer(0));
+ok('Ghi đáp án vào session', !!T.getSession() && Object.keys(T.getSession().answers).length === 1);
+ok('Tiến độ câu được ghi nhận', !!(q0 && T.getState().progress[q0]));
+ok('Đếm câu hôm nay = 1', (T.getState().daily[sandbox.StudyDesk.core.today()] || {}).answered === 1);
+
+step('gotoQuestion(1) + toggleFlag', () => { T.gotoQuestion(1); T.toggleFlag(); });
+ok('Đánh dấu câu hoạt động', !!T.getSession() && Object.keys(T.getSession().flags).length === 1);
+
+step('submitExam(true)', () => T.submitExam(true));
+const st2 = T.getState();
+ok('Lưu 1 lượt làm bài', st2.attempts.length === 1, st2.attempts.length);
+ok('Xoá session sau khi nộp', T.getSession() === null);
+ok('Kết quả render điểm', /resultscore/.test(elements.get('examResult').innerHTML || ''));
+ok('LAST_RESULT có perQ 10 câu', !!T.getResult() && T.getResult().res.perQ.length === 10);
+ok('Câu chưa trả lời tính là sai', st2.attempts[0].correct <= 1, st2.attempts[0].correct);
+
+/* luyện tập tức thì */
+step('practice: go(exam) + start', () => { T.go('exam'); T.setMode('practice'); T.setCount(5); T.startExam(); });
+ok('Practice bật instant feedback', !!T.getSession() && T.getSession().instant === true);
+step('trả lời trong practice', () => T.chooseAnswer(1));
+ok('Practice hiện feedback', (elements.get('examRunner').innerHTML || '').indexOf('feedback') > 0);
+step('kết thúc practice', () => { T.getState().session = null; T.renderExam(); });
+
+/* các view còn lại */
+step('go(mistakes)', () => T.go('mistakes'));
+step('go(review)', () => T.go('review'));
+step('go(progress)', () => T.go('progress'));
+ok('Render heatmap', (elements.get('heatmap').innerHTML || '').length > 50);
+ok('Render bảng lịch sử', (elements.get('attemptTable').innerHTML || '').indexOf('<table') > 0);
+step('go(settings)', () => T.go('settings'));
+ok('Cài đặt hiện thông tin ngân hàng', /câu khả dụng/.test(elements.get('bankInfo').textContent || ''));
+step('go(dashboard)', () => T.go('dashboard'));
+ok('Tổng quan có biểu đồ hoặc empty', (elements.get('dashChart').innerHTML || '').length > 20);
+
+/* đề gốc: phải lấy đủ số câu của đề, không bị giới hạn bởi count */
+const firstExam = sandbox.StudyDesk.bank.exams.find((e) => e.kind === 'exam');
+step('chọn đề gốc', () => { T.setMode('examset'); T.pickExam(firstExam.id); T.renderExamSetup(); });
+step('startExam(examset)', () => T.startExam());
+ok('Đề gốc lấy đúng số câu gốc', !!T.getSession() && T.getSession().qids.length === firstExam.qids.length,
+  { got: T.getSession() && T.getSession().qids.length, want: firstExam.qids.length });
+step('nộp đề gốc', () => T.submitExam(true));
+ok('Có 2 lượt làm bài', T.getState().attempts.length === 2, T.getState().attempts.length);
+
+/* nạp lại state (mô phỏng tải lại trang) */
+step('reloadState()', () => T.reloadState());
+ok('Nạp lại giữ 2 lượt', T.getState().attempts.length === 2, T.getState().attempts.length);
+const raw = localStorageStub.getItem('sangtb_studydesk_v2');
+ok('localStorage có state v2', !!raw && raw.length > 100, raw && raw.length);
+ok('State gọn, không nhúng 672 câu', !!raw && raw.length < 400000, raw && raw.length);
+
+const stats = sandbox.StudyDesk.stats;
+ok('Stats đếm 2 lượt', !!stats && stats.attempts === 2, stats && stats.attempts);
+ok('Readiness trong 0..100', !!stats && stats.readiness >= 0 && stats.readiness <= 100, stats && stats.readiness);
+ok('Có ghi nhận câu đã làm', !!stats && stats.answered >= 1, stats && stats.answered);
+
+/* ═══ LUỒNG ĐẦY ĐỦ CHỈ BẰNG CLICK (kiểm tra mọi nút đều bấm được) ═══ */
+const attemptsBefore = T.getState().attempts.length;
+click({ act: 'go', view: 'exam' });
+click({ act: 'set-mode', mode: 'practice' });
+ok('Click chọn chế độ Luyện tập', T.getState().ui.mode === 'practice', T.getState().ui.mode);
+click({ act: 'start-exam' });
+ok('Click "Bắt đầu làm bài" tạo được bài', !!T.getSession(), !!T.getSession());
+click({ act: 'choose', i: '2' });
+ok('Click phương án ghi nhận đáp án', !!T.getSession() && Object.keys(T.getSession().answers).length === 1);
+click({ act: 'flag' });
+ok('Click đánh dấu câu', !!T.getSession() && Object.keys(T.getSession().flags).length === 1);
+click({ act: 'next' });
+ok('Click "Câu tiếp" sang câu 2', !!T.getSession() && T.getSession().index === 1, T.getSession() && T.getSession().index);
+click({ act: 'jump', i: '0' });
+ok('Click số câu trong bảng nhảy về câu 1', !!T.getSession() && T.getSession().index === 0);
+click({ act: 'submit' });
+ok('Click "Nộp bài" lưu lượt mới', T.getState().attempts.length === attemptsBefore + 1, T.getState().attempts.length);
+click({ act: 'toggle-theme' });
+ok('Click đổi nền tối', T.getState().settings.theme === 'dark', T.getState().settings.theme);
+click({ act: 'toggle-theme' });
+ok('Click đổi lại nền sáng', T.getState().settings.theme === 'light', T.getState().settings.theme);
+click({ act: 'go', view: 'review' });
+ok('Click "Ôn tập" hiển thị danh sách', (elements.get('reviewList').innerHTML || '').length > 0);
+const failsBeforeDue = fails.length;
+click({ act: 'practice-due' });
+ok('Click "Ôn ngay câu đến hạn" không lỗi', fails.length === failsBeforeDue);
+
+/* ═══════════ tổng kết ═══════════ */
+console.log('');
+console.log('--------------------------------------------------');
+if (!fails.length) {
+  console.log('PASS ' + pass + '/' + pass + ' kiem tra UI');
+  process.exit(0);
+} else {
+  console.log('FAIL ' + fails.length + '/' + (pass + fails.length) + ':');
+  fails.forEach((f) => console.log('   - ' + f));
+  process.exit(1);
+}

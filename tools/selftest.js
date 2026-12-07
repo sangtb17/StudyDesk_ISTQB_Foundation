@@ -1,0 +1,225 @@
+#!/usr/bin/env node
+/**
+ * selftest.js — kiểm thử core.js + bất biến của ngân hàng câu hỏi
+ * Chạy: node tools/selftest.js
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const Core = require(path.join(ROOT, 'assets', 'core.js'));
+
+let pass = 0;
+const fails = [];
+
+function ok(name, cond, extra) {
+  if (cond) { pass++; return; }
+  fails.push(name + (extra !== undefined ? ' → ' + JSON.stringify(extra) : ''));
+}
+
+function eq(name, actual, expected) {
+  ok(name, JSON.stringify(actual) === JSON.stringify(expected), { actual, expected });
+}
+
+function near(name, actual, expected, tol) {
+  ok(name, Math.abs(actual - expected) <= (tol === undefined ? 0.01 : tol), { actual, expected });
+}
+
+/* ═══════════ 1. ngày tháng ═══════════ */
+eq('today() dạng YYYY-MM-DD', /^\d{4}-\d{2}-\d{2}$/.test(Core.today()), true);
+eq('addDays +1', Core.addDays('2026-01-31', 1), '2026-02-01');
+eq('addDays -1 qua năm', Core.addDays('2026-01-01', -1), '2025-12-31');
+eq('addDays +30', Core.addDays('2026-02-01', 30), '2026-03-03');
+eq('diffDays', Core.diffDays('2026-03-03', '2026-02-01'), 30);
+eq('fmtDate', Core.fmtDate('2026-12-08'), '08/12/2026');
+eq('fmtDuration 65s', Core.fmtDuration(65), '01:05');
+eq('fmtDuration 3725s', Core.fmtDuration(3725), '1:02:05');
+
+/* ═══════════ 2. chấm điểm ═══════════ */
+const qs = [
+  { id: 'a', answer: 0, options: ['x', 'y', 'z', 'w'] },
+  { id: 'b', answer: 1, options: ['x', 'y', 'z', 'w'] },
+  { id: 'c', answer: 2, options: ['x', 'y', 'z', 'w'] },
+  { id: 'd', answer: 3, options: ['x', 'y', 'z', 'w'] }
+];
+let r = Core.scoreExam(qs, { a: 0, b: 1, c: 2, d: 3 }, 65);
+eq('score 4/4', [r.correct, r.total, r.percent, r.passed], [4, 4, 100, true]);
+
+r = Core.scoreExam(qs, { a: 0, b: 1, c: 2 }, 65);
+eq('score bỏ trống 1 câu (75%)', [r.correct, r.total, Math.round(r.percent), r.passed], [3, 4, 75, true]);
+eq('perQ câu bỏ trống ok=false', r.perQ.find((x) => x.qid === 'd').ok, false);
+eq('perQ câu bỏ trống chosen=null', r.perQ.find((x) => x.qid === 'd').chosen, null);
+
+r = Core.scoreExam([qs[0], qs[1]], { a: 0, b: 3 }, 65);
+eq('50% không đạt mốc 65', [r.correct, r.passed], [1, false]);
+
+const twenty = Array.from({ length: 20 }, (_, i) => ({ id: 'q' + i, answer: 1, options: ['a', 'b'] }));
+const ans20 = {};
+for (let i = 0; i < 13; i++) ans20['q' + i] = 1;
+r = Core.scoreExam(twenty, ans20, 65);
+eq('13/20 = 65% → passed', [r.correct, r.percent, r.passed], [13, 65, true]);
+
+/* ═══════════ 3. chọn câu cho bài luyện ═══════════ */
+const bankQs = [
+  { id: 'q1', chapter: 1 }, { id: 'q2', chapter: 1 }, { id: 'q3', chapter: 2 },
+  { id: 'q4', chapter: 3 }, { id: 'q5', chapter: 6 }, { id: 'q6', chapter: null }
+];
+const bankExams = [{ id: 'E1', qids: ['q4', 'q1', 'q3'] }];
+
+let b = Core.buildExam({ mode: 'chapter', chapters: [1], questions: bankQs, shuffleQ: false });
+eq('lọc theo chương 1', b.qids.slice().sort(), ['q1', 'q2']);
+
+b = Core.buildExam({ mode: 'practice', chapters: [], count: 3, questions: bankQs, shuffleQ: false });
+eq('giới hạn số câu', b.qids.length, 3);
+
+b = Core.buildExam({ mode: 'examset', examId: 'E1', exams: bankExams, questions: bankQs });
+eq('đề gốc giữ nguyên thứ tự', b.qids, ['q4', 'q1', 'q3']);
+
+b = Core.buildExam({ mode: 'examset', examId: 'NOPE', exams: bankExams, questions: bankQs });
+eq('đề không tồn tại → lỗi', !!b.error, true);
+
+b = Core.buildExam({ mode: 'wrong', wrongIds: ['q2', 'q5'], questions: bankQs, shuffleQ: false });
+eq('chế độ câu sai', b.qids.slice().sort(), ['q2', 'q5']);
+
+b = Core.buildExam({ mode: 'chapter', chapters: [9], questions: bankQs });
+eq('chương không có câu → lỗi', !!b.error, true);
+
+/* ═══════════ 4. ôn tập cách quãng ═══════════ */
+let nb = Core.nextBox(0, true, '2026-03-01');
+eq('đúng lần 1: box 1, hẹn 3 ngày', [nb.box, nb.due], [1, '2026-03-04']);
+nb = Core.nextBox(4, true, '2026-03-01');
+eq('đúng ở box cao nhất: giữ box 4, hẹn 30 ngày', [nb.box, nb.due], [4, '2026-03-31']);
+nb = Core.nextBox(3, false, '2026-03-01');
+eq('sai: box về 0, hẹn 1 ngày', [nb.box, nb.due], [0, '2026-03-02']);
+eq('BOX_INTERVALS', Core.BOX_INTERVALS, [1, 3, 7, 14, 30]);
+eq('dueReviews lọc đúng hạn', Core.dueReviews({
+  a: { due: '2026-03-01' }, b: { due: '2026-03-05' }, c: { due: '' }
+}, '2026-03-02').sort(), ['a']);
+
+/* ═══════════ 5. thống kê ═══════════ */
+const todayStr = Core.today();
+const yest = Core.addDays(todayStr, -1);
+const daily = {};
+daily[yest] = { answered: 10, correct: 7, minutes: 12 };
+daily[todayStr] = { answered: 10, correct: 8, minutes: 9 };
+
+const state = {
+  settings: { passMark: 65 },
+  progress: {
+    q1: { seen: 4, correct: 3, box: 1, due: todayStr },
+    q2: { seen: 2, correct: 2, box: 2, due: '2030-01-01' },
+    q3: { seen: 2, correct: 0, box: 0, due: todayStr },
+    q5: { seen: 0, correct: 0 }
+  },
+  attempts: [
+    { date: yest, percent: 70, total: 10 },
+    { date: todayStr, percent: 80, total: 10 }
+  ],
+  daily: daily,
+  mistakes: { q3: { fixed: false }, q5: { fixed: true } }
+};
+const st = Core.computeStats(state, bankQs);
+near('accuracy = 5/8', st.accuracy, 62.5);
+near('coverage = 3/6', st.coverage, 50);
+eq('streak 2 ngày', st.streak, 2);
+eq('todayStat', st.todayStat, { answered: 10, correct: 8, minutes: 9 });
+eq('openMistakes', st.openMistakes, 1);
+eq('dueCount', st.dueCount, 2);
+eq('attempts', st.attempts, 2);
+ok('readiness trong 0..100', st.readiness >= 0 && st.readiness <= 100, st.readiness);
+near('readiness công thức (0.5*75 + 0.3*50 + 0.2*100)', st.readiness, Math.round(0.5 * 75 + 0.3 * 50 + 0.2 * 100), 0);
+eq('hardest xếp câu yếu nhất lên đầu', st.hardest[0].qid, 'q3');
+eq('perChapter có nhóm chưa rõ chương', st.perChapter.some((c) => c.ch === 0), true);
+eq('heatmap trả đủ số ngày', Core.heatmapSeries({}, 7).length, 7);
+
+const emptySt = Core.computeStats({ settings: {}, progress: {}, attempts: [], daily: {}, mistakes: {} }, []);
+eq('state rỗng không lỗi', [emptySt.accuracy, emptySt.coverage, emptySt.streak, emptySt.readiness], [0, 0, 0, 0]);
+
+/* ═══════════ 6. migrate v1 → v2 ═══════════ */
+const v1 = {
+  questions: [{ id: 'x1', text: 'Q?', chapter: 'Chương 3', options: ['a', 'b'], answer: 1, explanation: 'e' }],
+  attempts: [{ id: 'at1', date: '2026-01-05', name: 'Luyện Chương 1', chapter: 'Chương 1', total: 10, correct: 7, percent: 70, minutes: 8 }],
+  mistakes: [{ id: 'm1', qid: 'x1', question: 'Q?', chapter: 'Chương 3', chosen: 0, answer: 1, created: '2026-01-05', reason: 'nhầm', fixed: false }],
+  reviews: [{ id: 'r1', mid: 'm1', qid: 'x1', next: '2026-01-06', stage: 1, done: false }]
+};
+const mig = Core.migrateV1(v1);
+eq('migrate: version 2', mig.version, 2);
+eq('migrate: giữ câu hỏi cá nhân', [mig.custom.length, mig.custom[0].chapter], [1, 3]);
+eq('migrate: giữ attempts', [mig.attempts.length, mig.attempts[0].percent], [1, 70]);
+eq('migrate: mistakes theo qid', Object.keys(mig.mistakes), ['x1']);
+eq('migrate: reason giữ nguyên', mig.mistakes.x1.reason, 'nhầm');
+eq('migrate: reviews → progress.box', mig.progress.x1.box, 1);
+eq('migrate: daily tổng hợp', mig.daily['2026-01-05'], { answered: 10, correct: 7, minutes: 8 });
+eq('migrate: null an toàn', Core.migrateV1(null).version, 2);
+
+/* ═══════════ 7. bất biến ngân hàng câu hỏi ═══════════ */
+global.window = {};
+require(path.join(ROOT, 'assets', 'bank.js'));
+const bank = global.window.ISTQB_BANK;
+
+ok('bank tồn tại', !!bank && Array.isArray(bank.questions), typeof bank);
+ok('bank có >= 600 câu', bank.questions.length >= 600, bank.questions.length);
+ok('bank có >= 20 đề full', bank.exams.filter((e) => e.kind === 'exam').length >= 20, bank.exams.length);
+
+const ids = new Set();
+let badAnswer = 0, badOptions = 0, leftoverMarker = 0, dupId = 0, emptyText = 0;
+for (const q of bank.questions) {
+  if (ids.has(q.id)) dupId++;
+  ids.add(q.id);
+  if (!(q.answer >= 0 && q.answer < q.options.length)) badAnswer++;
+  if (!Array.isArray(q.options) || q.options.length < 2) badOptions++;
+  if (/Đáp án đúng|DAP AN DUNG|BAN DA CHON|Thí sinh đã chọn/.test(q.text + ' ' + q.options.join(' '))) leftoverMarker++;
+  if (!q.text || q.text.length < 3) emptyText++;
+}
+eq('không có id trùng', dupId, 0);
+eq('mọi đáp án trong phạm vi option', badAnswer, 0);
+eq('mọi câu có >=2 option', badOptions, 0);
+eq('không sót marker trong nội dung', leftoverMarker, 0);
+eq('không có câu rỗng', emptyText, 0);
+
+const badChapter = bank.questions.filter((q) => q.chapter !== null && !(q.chapter >= 1 && q.chapter <= 6));
+eq('chapter thuộc 1..6 hoặc null', badChapter.length, 0);
+
+let missingFromExams = 0;
+let examTotalQ = 0;
+for (const ex of bank.exams) {
+  for (const qid of ex.qids) {
+    examTotalQ++;
+    if (!ids.has(qid)) missingFromExams++;
+  }
+}
+eq('qids trong đề đều tồn tại', missingFromExams, 0);
+ok('tổng câu trong các đề > 0', examTotalQ > 0, examTotalQ);
+
+const missingImg = [];
+for (const q of bank.questions) {
+  const tokens = (q.text + ' ' + q.options.join(' ')).match(/\[\[IMG:([^\]]+)\]\]/g) || [];
+  for (const t of tokens) {
+    const name = t.replace(/^\[\[IMG:/, '').replace(/\]\]$/, '');
+    if (!fs.existsSync(path.join(ROOT, 'assets', 'img', name))) missingImg.push(name);
+  }
+}
+eq('mọi ảnh được tham chiếu đều tồn tại', missingImg.length, 0);
+
+const withImg = bank.questions.filter((q) => q.imgs.length).length;
+ok('có câu hỏi kèm hình', withImg > 0, withImg);
+
+const b2 = Core.buildExam({ mode: 'examset', examId: bank.exams[0].id, exams: bank.exams, questions: bank.questions });
+eq('buildExam trên bank thật trả đúng số câu', b2.qids.length, bank.exams[0].qids.length);
+
+/* ═══════════ tổng kết ═══════════ */
+console.log('');
+console.log('──────────────────────────────────────────────');
+console.log(`Câu hỏi ngân hàng : ${bank.questions.length} (${withImg} câu có hình)`);
+console.log(`Bộ đề            : ${bank.exams.length} (${bank.exams.filter((e) => e.kind === 'exam').length} đề full)`);
+console.log('──────────────────────────────────────────────');
+if (fails.length === 0) {
+  console.log(`✔ PASS ${pass}/${pass} kiểm tra`);
+  process.exit(0);
+} else {
+  console.log(`✖ FAIL ${fails.length} / ${pass + fails.length} kiểm tra:`);
+  fails.forEach((f) => console.log('   - ' + f));
+  process.exit(1);
+}
