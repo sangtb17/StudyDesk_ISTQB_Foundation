@@ -61,6 +61,33 @@ for (let i = 0; i < 13; i++) ans20['q' + i] = 1;
 r = Core.scoreExam(twenty, ans20, 65);
 eq('13/20 = 65% → passed', [r.correct, r.percent, r.passed], [13, 65, true]);
 
+/* ═══════════ 2b. câu nhiều đáp án (chọn 2) ═══════════ */
+const mq = { id: 'm', options: ['a', 'b', 'c', 'd'], answer: 0, answers: [0, 2], type: 'multi' };
+eq('correctSet đọc answers', Core.correctSet(mq), [0, 2]);
+eq('correctSet fallback answer (câu 1 đáp án)', Core.correctSet(qs[1]), [1]);
+eq('isMulti', [Core.isMulti(mq), Core.isMulti(qs[1])], [true, false]);
+eq('requiredCount', [Core.requiredCount(mq), Core.requiredCount(qs[1])], [2, 1]);
+eq('chosenSet chuẩn hoá số', Core.chosenSet(2), [2]);
+eq('chosenSet sắp xếp mảng', Core.chosenSet([3, 1]), [1, 3]);
+eq('chosenSet null → rỗng', Core.chosenSet(null), []);
+eq('isCorrect đủ 2 (khác thứ tự)', Core.isCorrect(mq, [2, 0]), true);
+eq('isCorrect thiếu 1 → sai', Core.isCorrect(mq, [0]), false);
+eq('isCorrect thừa 1 → sai', Core.isCorrect(mq, [0, 1, 2]), false);
+eq('isCorrect chọn sai cặp → sai', Core.isCorrect(mq, [0, 1]), false);
+eq('isComplete cần đủ 2', [Core.isComplete(mq, [0]), Core.isComplete(mq, [0, 2])], [false, true]);
+eq('isEmptyChosen', [Core.isEmptyChosen(null), Core.isEmptyChosen([]), Core.isEmptyChosen([2])], [true, true, false]);
+
+r = Core.scoreExam([mq], { m: [0, 2] }, 65);
+eq('scoreExam multi đúng đủ', [r.correct, r.percent], [1, 100]);
+r = Core.scoreExam([mq], { m: [2, 0] }, 65);
+eq('scoreExam multi đảo thứ tự vẫn đúng', r.correct, 1);
+r = Core.scoreExam([mq], { m: [0] }, 65);
+eq('scoreExam multi thiếu đáp án → sai', [r.correct, r.perQ[0].chosen], [0, [0]]);
+r = Core.scoreExam([mq], { m: [0, 1, 2] }, 65);
+eq('scoreExam multi thừa đáp án → sai', r.correct, 0);
+r = Core.scoreExam([mq], {}, 65);
+eq('scoreExam multi bỏ trống → sai', [r.correct, r.perQ[0].chosen], [0, null]);
+
 /* ═══════════ 3. chọn câu cho bài luyện ═══════════ */
 const bankQs = [
   { id: 'q1', chapter: 1 }, { id: 'q2', chapter: 1 }, { id: 'q3', chapter: 2 },
@@ -181,6 +208,24 @@ eq('không có câu rỗng', emptyText, 0);
 
 const badChapter = bank.questions.filter((q) => q.chapter !== null && !(q.chapter >= 1 && q.chapter <= 6));
 eq('chapter thuộc 1..6 hoặc null', badChapter.length, 0);
+
+/* câu nhiều đáp án: answers hợp lệ, type khớp, answer = answers[0] */
+let badAnswers = 0, badType = 0, multiQuestions = 0, multiInExamSets = 0;
+const multiIds = new Set();
+for (const q of bank.questions) {
+  const ans = q.answers;
+  if (!Array.isArray(ans) || !ans.length) { badAnswers++; continue; }
+  if (ans.some((i) => !(i >= 0 && i < q.options.length))) badAnswers++;
+  if (new Set(ans).size !== ans.length) badAnswers++;
+  if (q.answer !== ans[0]) badAnswers++;
+  if (q.type !== (ans.length >= 2 ? 'multi' : 'single')) badType++;
+  if (ans.length >= 2) { multiQuestions++; multiIds.add(q.id); }
+}
+eq('mọi câu có answers hợp lệ (phạm vi, không trùng, answer = answers[0])', badAnswers, 0);
+eq('type khớp với số đáp án đúng', badType, 0);
+ok('có câu nhiều đáp án', multiQuestions >= 10, multiQuestions);
+for (const ex of bank.exams) if (ex.qids.some((qid) => multiIds.has(qid))) multiInExamSets++;
+ok('đề gốc có chứa câu nhiều đáp án', multiInExamSets >= 1, multiInExamSets);
 
 let missingFromExams = 0;
 let examTotalQ = 0;

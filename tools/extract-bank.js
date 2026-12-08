@@ -261,26 +261,33 @@ function parseBlock(lines) {
   const options = rawOpts.map(cleanOption).filter(Boolean);
   const explanation = cleanText(smartJoin(expLines));
 
-  let answer = -1;
-  for (let i = 0; i < rawOpts.length; i++) {
-    if (MARK_CORRECT.test(rawOpts[i])) { answer = i; break; }
-  }
   // nếu có option bị filter(Boolean) bỏ đi thì phải lùi index
   const kept = rawOpts.map(cleanOption);
   let answerMap = 0;
-  let rawToClean = [];
+  const rawToClean = [];
   for (let i = 0; i < kept.length; i++) {
     if (kept[i]) rawToClean[i] = answerMap++;
     else rawToClean[i] = -1;
   }
-  const answerIdx = answer >= 0 ? rawToClean[answer] : -1;
+
+  // câu nhiều đáp án: MỌI option mang marker đáp án đúng (>= 2 ⇒ phải chọn nhiều)
+  const answers = [];
+  for (let i = 0; i < rawOpts.length; i++) {
+    if (!MARK_CORRECT.test(rawOpts[i])) continue;
+    const idx = rawToClean[i];
+    if (idx >= 0 && answers.indexOf(idx) < 0) answers.push(idx);
+  }
+  answers.sort((a, b) => a - b);
 
   return {
     text,
     options,
-    answer: answerIdx === -1 ? -1 : answerIdx,
+    answer: answers.length ? answers[0] : -1,
+    answers: answers,
     explanation,
-    multi: MULTI.test(text) || options.some((o) => MULTI.test(o))
+    multi: answers.length >= 2,
+    /* gợi ý từ chữ trong đề ("which TWO …"), chỉ dùng cho báo cáo QA */
+    asksMulti: MULTI.test(text) || options.some((o) => MULTI.test(o))
   };
 }
 
@@ -374,6 +381,8 @@ function bestRecordScore(r) {
     (r.explanation ? 4 : 0) +
     (r.chapter ? 2 : 0) +
     (r.images.length ? 1 : 0) +
+    /* bản ghi có đủ cặp đáp án đúng được ưu tiên khi dedupe câu nhiều đáp án */
+    (r.answers && r.answers.length >= 2 ? 3 : 0) +
     Math.min(r.text.length, 400) / 400
   );
 }
@@ -388,7 +397,7 @@ function main() {
   const records = [];
   const examEntries = new Map();
   const perFile = [];
-  const skipped = { multi: [], noAnswer: [], badOptions: [], notHtml: [], noHeadings: [] };
+  const skipped = { asksMultiSingle: [], noAnswer: [], badOptions: [], notHtml: [], noHeadings: [] };
 
   for (const file of files) {
     const meta = fileMeta(file);
@@ -412,21 +421,22 @@ function main() {
       stat.total++;
       const q = parseBlock(block);
       if (!q.text || q.options.length < 2) { skipped.badOptions.push({ file: stat.file, text: q.text }); continue; }
-      if (q.answer < 0) {
+      if (!q.answers.length) {
         stat.noAnswer++;
         skipped.noAnswer.push({ file: stat.file, text: q.text.slice(0, 90) });
         continue;
       }
-      if (q.multi) {
-        stat.multi++;
-        skipped.multi.push({ file: stat.file, text: q.text.slice(0, 90) });
-        continue;
+      if (q.multi) stat.multi++;
+      if (q.asksMulti && !q.multi) {
+        skipped.asksMultiSingle.push({ file: stat.file, text: q.text.slice(0, 90), answer: q.answer });
       }
 
       const rec = {
         text: q.text,
         options: q.options,
         answer: q.answer,
+        answers: q.answers,
+        multi: q.multi,
         explanation: q.explanation,
         chapter: meta.chapter || chapterFromExplanation(q.explanation),
         examId: meta.examId,
@@ -497,6 +507,9 @@ function main() {
       id,
       text: resolveTokens(best.text),
       options: best.options.map(resolveTokens),
+      /* type: 'multi' ⇒ phải chọn đủ answers.length đáp án; 'single' ⇒ chọn 1 */
+      type: best.answers.length >= 2 ? 'multi' : 'single',
+      answers: best.answers.slice(),
       answer: best.answer,
       explanation: resolveTokens(best.explanation || ''),
       chapter,
@@ -533,7 +546,7 @@ function main() {
 
   /* ── ghi bank.js ── */
   const bank = {
-    version: 1,
+    version: 2,   // v2: thêm `answers` + `type` cho câu nhiều đáp án
     generatedAt: new Date().toISOString(),
     chapterNames: CHAPTERS.reduce((o, c) => { o[c.n] = c.name; return o; }, {}),
     questions,
@@ -548,11 +561,12 @@ function main() {
 
   /* ── thống kê cho báo cáo ── */
   const chCount = {};
-  let noChapter = 0, noExplain = 0, withImages = 0;
+  let noChapter = 0, noExplain = 0, withImages = 0, multiCount = 0;
   for (const q of questions) {
     if (q.chapter) chCount[q.chapter] = (chCount[q.chapter] || 0) + 1; else noChapter++;
     if (!q.explanation) noExplain++;
     if (q.imgs.length) withImages++;
+    if (q.answers.length >= 2) multiCount++;
   }
 
   const L = [];
@@ -564,7 +578,7 @@ function main() {
   L.push(`- **Câu unique xuất bản: ${questions.length}**`);
   L.push(`- Bộ đề: ${exams.length} (đề full: ${exams.filter((e) => e.kind === 'exam').length} · đề theo chương: ${exams.filter((e) => e.kind === 'chapter').length})`);
   L.push(`- Câu có hình: ${withImages} · Ảnh trích ra: ${assetBuffers.size} file (${(imgBytes / 1048576).toFixed(2)} MB)`);
-  L.push(`- Loại bỏ: multi-select ${skipped.multi.length} · thiếu đáp án ${skipped.noAnswer.length} · <2 option ${skipped.badOptions.length}`);
+  L.push(`- Câu nhiều đáp án (chọn 2): **${multiCount}** · Loại bỏ: thiếu đáp án ${skipped.noAnswer.length} · <2 option ${skipped.badOptions.length}`);
   L.push('');
   L.push('## Phân bố theo chương');
   L.push('');
@@ -579,10 +593,24 @@ function main() {
   L.push('|---|---|---|---|---|---|---|');
   for (const s of perFile) L.push(`| ${s.file} | ${s.total} | ${s.ok} | ${s.multi} | ${s.noAnswer} | ${s.images} | ${s.meta.examId} — ${s.meta.title} |`);
   L.push('');
-  if (skipped.multi.length) {
-    L.push('## Câu bị loại vì nhiều đáp án (không chấm tự động)');
+  if (multiCount) {
+    L.push('## Câu nhiều đáp án (phải chọn đủ, chấm theo tập hợp)');
     L.push('');
-    for (const m of skipped.multi) L.push(`- \`${m.file}\` — ${m.text}`);
+    L.push('| Đáp án đúng | Câu hỏi | Nguồn |');
+    L.push('|---|---|---|');
+    for (const q of questions) {
+      if (q.answers.length < 2) continue;
+      const letters = q.answers.map((i) => String.fromCharCode(65 + i)).join(', ');
+      L.push(`| ${letters} | ${q.text.replace(/\s+/g, ' ').slice(0, 110)} | \`${q.source}\` |`);
+    }
+    L.push('');
+  }
+  if (skipped.asksMultiSingle.length) {
+    L.push('## Có chữ "TWO" nhưng file gốc chỉ đánh dấu 1 đáp án (giữ dạng chọn 1 — nên soát tay)');
+    L.push('');
+    for (const m of skipped.asksMultiSingle) {
+      L.push(`- \`${m.file}\` — ${m.text} _(đáp án: ${String.fromCharCode(65 + m.answer)})_`);
+    }
     L.push('');
   }
   if (skipped.noAnswer.length) {
@@ -602,7 +630,8 @@ function main() {
   L.push('');
   L.push(`- ${noExplain} câu chưa có lời giải trong file gốc → web hiện "Chưa có lời giải".`);
   L.push('- Chương suy ra từ tên file (đề theo chương) hoặc từ "Refer N.x.x" trong lời giải, hoặc khớp nội dung với câu đã biết chương.');
-  L.push(`- ${skipped.multi.length} câu dạng "chọn HAI đáp án" bị loại để đảm bảo chấm điểm chính xác.`);
+  L.push(`- ${multiCount} câu có từ 2 đáp án đúng trở lên (marker trong file gốc) → web cho chọn nhiều, chỉ tính đúng khi chọn đủ và không thừa.`);
+  L.push(`- ${skipped.asksMultiSingle.length} câu có chữ "TWO" nhưng file gốc chỉ đánh dấu 1 đáp án → giữ dạng chọn 1 (danh sách ở trên để soát tay).`);
   L.push('');
   fs.mkdirSync(path.dirname(REPORT_FILE), { recursive: true });
   fs.writeFileSync(REPORT_FILE, L.join('\n'), 'utf8');
@@ -612,19 +641,23 @@ function main() {
   console.log(`✔ ${exams.length} bộ đề (${exams.filter((e) => e.kind === 'exam').length} đề full)`);
   console.log(`✔ ${assetBuffers.size} ảnh → assets/img/ (${(imgBytes / 1048576).toFixed(2)} MB)`);
   console.log('✔ Báo cáo: reports/bank-qa.md');
-  console.log(`  multi-select ${skipped.multi.length} · thiếu đáp án ${skipped.noAnswer.length} · <2 option ${skipped.badOptions.length} · thiếu giải thích ${noExplain} · chưa rõ chương ${noChapter}`);
+  console.log(`  nhiều đáp án ${multiCount} · thiếu đáp án ${skipped.noAnswer.length} · <2 option ${skipped.badOptions.length} · thiếu giải thích ${noExplain} · chưa rõ chương ${noChapter}`);
 
   let broken = 0;
   const ids = new Set();
   for (const q of questions) {
+    const ans = Array.isArray(q.answers) ? q.answers : [];
     if (!q.text || !Array.isArray(q.options) || q.options.length < 2) broken++;
-    else if (!(q.answer >= 0 && q.answer < q.options.length)) broken++;
+    else if (!ans.length || ans.some((i) => !(i >= 0 && i < q.options.length))) broken++;
+    else if (new Set(ans).size !== ans.length) broken++;
+    else if (q.answer !== ans[0]) broken++;
+    else if (q.type !== (ans.length >= 2 ? 'multi' : 'single')) broken++;
     else if (/Đáp án đúng|DAP AN DUNG|BAN DA CHON/i.test(q.text + ' ' + q.options.join(' '))) broken++;
     else if (ids.has(q.id)) broken++;
     ids.add(q.id);
   }
   if (broken) { console.error(`✖ ${broken} câu không hợp lệ!`); process.exit(1); }
-  console.log('✔ Validate: đáp án trong phạm vi, không sót marker, id không trùng.');
+  console.log('✔ Validate: đáp án trong phạm vi, không trùng, không sót marker, id không trùng.');
 }
 
 if (require.main === module) main();

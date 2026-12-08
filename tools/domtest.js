@@ -11,7 +11,14 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const HTML = fs.readFileSync(path.join(ROOT, 'SangTB_StudyDesk_ISTQB.html'), 'utf8');
+/* app shell: repo dùng index.html (bản cũ tên SangTB_StudyDesk_ISTQB.html) */
+const SHELL_CANDIDATES = ['index.html', 'SangTB_StudyDesk_ISTQB.html'];
+const shellPath = SHELL_CANDIDATES.map((f) => path.join(ROOT, f)).find((p) => fs.existsSync(p));
+if (!shellPath) {
+  console.log('✖ Không tìm thấy file HTML của app (index.html)');
+  process.exit(1);
+}
+const HTML = fs.readFileSync(shellPath, 'utf8');
 
 let pass = 0;
 const fails = [];
@@ -248,7 +255,7 @@ ok('Không còn nút HTML nào thiếu data-act', buttonsNoAct.length === 0, but
 
 step('go(bank)', () => T.go('bank'));
 ok('Ngân hàng render danh sách', (elements.get('bankList').innerHTML || '').length > 200);
-ok('Ngân hàng đếm đúng số câu', (elements.get('bankCount').textContent || '').indexOf('/ 672') > 0,
+ok('Ngân hàng đếm đúng số câu', (elements.get('bankCount').textContent || '').indexOf('/ ' + sandbox.StudyDesk.bank.questions.length) > 0,
   elements.get('bankCount').textContent);
 ok('bankFilters trả đủ câu', T.bankFilters().length >= 600, T.bankFilters().length);
 
@@ -345,6 +352,78 @@ ok('Click "Ôn tập" hiển thị danh sách', (elements.get('reviewList').inne
 const failsBeforeDue = fails.length;
 click({ act: 'practice-due' });
 ok('Click "Ôn ngay câu đến hạn" không lỗi', fails.length === failsBeforeDue);
+
+/* ═══ CÂU NHIỀU ĐÁP ÁN: chọn đủ 2 mới tính đúng (chấm theo tập hợp) ═══ */
+const Core = sandbox.StudyDesk.core;
+const multiQ = sandbox.StudyDesk.bank.questions.find((q) => Array.isArray(q.answers) && q.answers.length >= 2);
+ok('Ngân hàng có câu nhiều đáp án', !!multiQ);
+
+function openMultiSession(instant) {
+  T.getState().session = {
+    id: 's-multi', mode: 'practice', label: 'Kiểm thử câu nhiều đáp án', qids: [multiQ.id],
+    answers: {}, flags: {}, index: 0, startedAt: 0, elapsedSec: 0,
+    limitSec: 0, counted: {}, instant: !!instant
+  };
+  click({ act: 'restart-mode' });   // xoá LAST_RESULT rồi render lại runner
+  return T.getSession();
+}
+
+if (multiQ) {
+  const need = multiQ.answers.length;
+  const sess = openMultiSession(true);
+  ok('Runner hiện pill "Chọn ' + need + ' đáp án"',
+    (elements.get('examRunner').innerHTML || '').indexOf('pill amber">Chọn ' + need + ' đáp án') > 0);
+
+  click({ act: 'choose', i: String(multiQ.answers[0]) });
+  ok('Chọn 1/' + need + ' đáp án được ghi vào session',
+    Array.isArray(sess.answers[multiQ.id]) && sess.answers[multiQ.id].length === 1, sess.answers[multiQ.id]);
+  ok('Phương án đã chọn có class multi + selected',
+    /class="choice multi[^"]*selected[^"]*"/.test(elements.get('examRunner').innerHTML || ''));
+  ok('Chưa đủ đáp án → chưa lộ lời giải', (elements.get('examRunner').innerHTML || '').indexOf('feedback') < 0);
+  ok('Chưa đủ đáp án → chưa ghi tiến độ', !T.getState().progress[multiQ.id]);
+
+  click({ act: 'choose', i: String(multiQ.answers[1]) });
+  ok('Chọn đủ ' + need + ' → hiện feedback', (elements.get('examRunner').innerHTML || '').indexOf('feedback') > 0);
+  ok('Chọn đủ ' + need + ' → ghi tiến độ đúng',
+    !!(T.getState().progress[multiQ.id] && T.getState().progress[multiQ.id].correct === 1), T.getState().progress[multiQ.id]);
+  ok('Chọn đủ ' + need + ' → lưu đúng tập đáp án',
+    JSON.stringify(sess.answers[multiQ.id]) === JSON.stringify(multiQ.answers.slice().sort((a, b) => a - b)), sess.answers[multiQ.id]);
+  const markedCorrect = ((elements.get('examRunner').innerHTML || '').match(/class="choice multi[^"]*correct[^"]*"/g) || []).length;
+  ok('Runner tô đúng cả ' + need + ' đáp án đúng', markedCorrect === need, markedCorrect);
+
+  click({ act: 'choose', i: String(multiQ.answers[0]) });
+  ok('Luyện tập: đã chốt thì không bỏ chọn được', sess.answers[multiQ.id].length === need, sess.answers[multiQ.id]);
+
+  /* chế độ thi (instant=false): chọn/bỏ chọn tự do, chặn chọn quá số đáp án */
+  const s2 = openMultiSession(false);
+  const spareIdx = multiQ.options.map((_, i) => i).find((i) => multiQ.answers.indexOf(i) < 0);
+  multiQ.answers.forEach((i) => click({ act: 'choose', i: String(i) }));
+  ok('Chế độ thi: chọn đủ ' + need + ' đáp án', Array.isArray(s2.answers[multiQ.id]) && s2.answers[multiQ.id].length === need, s2.answers[multiQ.id]);
+  click({ act: 'choose', i: String(spareIdx) });
+  ok('Chặn chọn quá số đáp án', s2.answers[multiQ.id].length === need, s2.answers[multiQ.id]);
+  click({ act: 'choose', i: String(multiQ.answers[0]) });
+  ok('Chế độ thi: bỏ chọn được', s2.answers[multiQ.id].length === need - 1, s2.answers[multiQ.id]);
+  click({ act: 'choose', i: String(multiQ.answers[0]) });
+  ok('Chế độ thi: chọn lại được', s2.answers[multiQ.id].length === need, s2.answers[multiQ.id]);
+
+  const attemptsBeforeMulti = T.getState().attempts.length;
+  click({ act: 'submit' });
+  const lastAttempt = T.getState().attempts[T.getState().attempts.length - 1];
+  ok('Nộp bài lưu lượt mới', T.getState().attempts.length === attemptsBeforeMulti + 1, T.getState().attempts.length);
+  ok('Chấm đúng khi chọn đủ tập đáp án', !!lastAttempt && lastAttempt.correct === 1 && lastAttempt.total === 1,
+    lastAttempt && [lastAttempt.correct, lastAttempt.total]);
+  ok('Kết quả hiển thị đáp án đúng dạng nhiều lựa chọn',
+    /Đáp án đúng/.test(elements.get('examResult').innerHTML || '') || /choice multi/.test(elements.get('examResult').innerHTML || ''));
+
+  /* chọn đủ nhưng SAI cặp → vẫn tính sai (chấm theo tập hợp) */
+  const s3 = openMultiSession(false);
+  const sparePair = multiQ.options.map((_, i) => i).filter((i) => multiQ.answers.indexOf(i) < 0).slice(0, need);
+  sparePair.forEach((i) => click({ act: 'choose', i: String(i) }));
+  ok('Chọn đủ số đáp án nhưng sai cặp vẫn ghi nhận đủ', s3.answers[multiQ.id].length === sparePair.length, s3.answers[multiQ.id]);
+  click({ act: 'submit' });
+  const wrongAttempt = T.getState().attempts[T.getState().attempts.length - 1];
+  ok('Chọn sai cặp → chấm 0/' + multiQ.answers.length, !!wrongAttempt && wrongAttempt.correct === 0, wrongAttempt && wrongAttempt.correct);
+}
 
 /* ═══════════ tổng kết ═══════════ */
 console.log('');

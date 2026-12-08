@@ -333,6 +333,10 @@ tr:last-child td { border-bottom: 0; }
 .choice.incorrect { border-color: var(--red); background: color-mix(in srgb, var(--red-soft) 80%, var(--card)); }
 .choice.incorrect .key { background: var(--red); color: #fff; }
 .choice.dim { opacity: .62; }
+/* câu nhiều đáp án: key bo tròn (gợi ý chọn nhiều), khoá sau khi chốt đáp án */
+.choice.multi .key { border-radius: 50%; }
+.choice.multi.selected { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--blue) 40%, transparent); }
+.choice.locked { cursor: default; }
 
 .feedback { margin-top: 14px; border-radius: 12px; padding: 13px; font-size: 13.5px; line-height: 1.6; }
 .feedback.ok { background: var(--green-soft); color: color-mix(in srgb, var(--green) 82%, var(--ink)); }

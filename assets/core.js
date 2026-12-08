@@ -117,6 +117,53 @@
     return { qids: pool, error: pool.length ? null : 'Không có câu hỏi phù hợp với lựa chọn.' };
   }
 
+  /* ───────── câu hỏi 1 đáp án / nhiều đáp án ─────────
+     Bank v2: câu nhiều đáp án có `answers: [i, j]` (+ `answer` = answers[0] để tương thích)
+     Câu cũ / câu tự thêm chỉ có `answer` (số) → coi như mảng 1 phần tử. */
+  function correctSet(q) {
+    if (!q) return [];
+    if (Array.isArray(q.answers) && q.answers.length) {
+      return q.answers.map(Number).sort(function (a, b) { return a - b; });
+    }
+    const n = Number(q.answer);
+    return isFinite(n) && n >= 0 ? [n] : [];
+  }
+
+  function requiredCount(q) {
+    return correctSet(q).length;
+  }
+
+  function isMulti(q) {
+    return correctSet(q).length > 1;
+  }
+
+  /* chuẩn hoá lựa chọn của người học: null | số | mảng → mảng đã sắp xếp */
+  function chosenSet(chosen) {
+    if (chosen === null || chosen === undefined) return [];
+    if (Array.isArray(chosen)) return chosen.map(Number).sort(function (a, b) { return a - b; });
+    const n = Number(chosen);
+    return isFinite(n) ? [n] : [];
+  }
+
+  function isEmptyChosen(chosen) {
+    return chosenSet(chosen).length === 0;
+  }
+
+  /* đã chọn đủ số đáp án cần chọn chưa (dùng cho "đã trả lời", thanh tiến độ) */
+  function isComplete(q, chosen) {
+    const need = requiredCount(q);
+    return need > 0 && chosenSet(chosen).length >= need;
+  }
+
+  /* đúng khi tập lựa chọn TRÙNG KHỚP HOÀN TOÀN với tập đáp án đúng */
+  function isCorrect(q, chosen) {
+    const want = correctSet(q);
+    const got = chosenSet(chosen);
+    if (!want.length || got.length !== want.length) return false;
+    for (let i = 0; i < want.length; i++) if (want[i] !== got[i]) return false;
+    return true;
+  }
+
   /* ───────── chấm điểm ───────── */
   function scoreExam(questions, answers, passMark) {
     const mark = Number(passMark || 65);
@@ -125,7 +172,7 @@
     for (const q of questions) {
       const has = Object.prototype.hasOwnProperty.call(answers || {}, q.id);
       const chosen = has ? answers[q.id] : null;
-      const ok = chosen !== null && Number(chosen) === Number(q.answer);
+      const ok = has && isCorrect(q, chosen);
       if (ok) correct++;
       perQ.push({ qid: q.id, chosen: chosen, ok: ok });
     }
@@ -370,6 +417,13 @@
     shuffle: shuffle,
     sample: sample,
     buildExam: buildExam,
+    correctSet: correctSet,
+    requiredCount: requiredCount,
+    isMulti: isMulti,
+    chosenSet: chosenSet,
+    isEmptyChosen: isEmptyChosen,
+    isComplete: isComplete,
+    isCorrect: isCorrect,
     scoreExam: scoreExam,
     BOX_INTERVALS: BOX_INTERVALS,
     nextBox: nextBox,

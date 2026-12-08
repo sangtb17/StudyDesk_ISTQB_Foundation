@@ -115,6 +115,13 @@ function rebuildAll() {
 function qOf(id) { return QIDX[id] || null; }
 function chName(ch) { return (BANK.chapterNames && BANK.chapterNames[ch]) || Core.chapterLabel(ch); }
 
+/* số câu đã trả lời ĐỦ (câu nhiều đáp án chỉ tính khi đã chọn đủ số đáp án) */
+function answeredCount(qids, answers) {
+  const ans = answers || {};
+  return (qids || []).filter((qid) =>
+    Core.isComplete(qOf(qid), Object.prototype.hasOwnProperty.call(ans, qid) ? ans[qid] : null)).length;
+}
+
 /* ══════════════════ TIỆN ÍCH GIAO DIỆN ══════════════════ */
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -401,7 +408,7 @@ function renderResumeBanner() {
   const slot = $('resumeSlot');
   const s = S.session;
   if (!s || !s.qids || !s.qids.length) { slot.innerHTML = ''; return; }
-  const done = Object.keys(s.answers || {}).length;
+  const done = answeredCount(s.qids, s.answers);
   slot.innerHTML =
     '<div class="banner">' +
       '<div style="flex:1 1 240px"><b>Bạn đang có bài làm dở</b> — ' + esc(s.label || '') +
@@ -655,17 +662,25 @@ function runnerHtml() {
   }
 
   const total = s.qids.length;
-  const answered = Object.keys(s.answers).length;
-  const chosen = Object.prototype.hasOwnProperty.call(s.answers, q.id) ? s.answers[q.id] : null;
-  const revealed = s.instant && chosen !== null;
+  const multi = Core.isMulti(q);
+  const need = Core.requiredCount(q);
+  const correctIdx = Core.correctSet(q);
+  const pickedOf = (raw) => Core.chosenSet(raw);
+  const answered = answeredCount(s.qids, s.answers);
+  const chosenRaw = Object.prototype.hasOwnProperty.call(s.answers, q.id) ? s.answers[q.id] : null;
+  const chosenList = pickedOf(chosenRaw);
+  const isPicked = (i) => chosenList.indexOf(i) >= 0;
+  const complete = Core.isComplete(q, chosenRaw);
+  const revealed = s.instant && complete;
   const flag = !!s.flags[q.id];
 
   const grid = s.qids.map((qid, i) => {
-    const ans = Object.prototype.hasOwnProperty.call(s.answers, qid) ? s.answers[qid] : null;
+    const raw = Object.prototype.hasOwnProperty.call(s.answers, qid) ? s.answers[qid] : null;
     const qq = qOf(qid);
-    let cls = [];
-    if (s.instant && ans !== null && qq) cls.push(ans === qq.answer ? 'right' : 'wrong');
-    else if (ans !== null) cls.push('done');
+    const done = Core.isComplete(qq, raw);
+    const cls = [];
+    if (s.instant && done && qq) cls.push(Core.isCorrect(qq, raw) ? 'right' : 'wrong');
+    else if (done) cls.push('done');
     if (s.flags[qid]) cls.push('flag');
     if (i === s.index) cls.push('cur');
     return '<button class="' + cls.join(' ') + '" data-act="jump" data-i="' + i + '" title="Câu ' + (i + 1) + '">' + (i + 1) + '</button>';
@@ -673,23 +688,27 @@ function runnerHtml() {
 
   const choices = q.options.map((opt, i) => {
     const cls = ['choice'];
-    if (chosen === i) cls.push('selected');
+    if (multi) cls.push('multi');
+    if (isPicked(i)) cls.push('selected');
     if (revealed) {
-      if (i === q.answer) cls.push('correct');
-      else if (chosen === i) cls.push('incorrect');
+      if (correctIdx.indexOf(i) >= 0) cls.push('correct');
+      else if (isPicked(i)) cls.push('incorrect');
       else cls.push('dim');
+      cls.push('locked');
     }
-    return '<div class="' + cls.join(' ') + '" data-act="choose" data-i="' + i + '" role="button" tabindex="0">' +
+    return '<div class="' + cls.join(' ') + '" data-act="choose" data-i="' + i + '" role="button" tabindex="0" aria-pressed="' + (isPicked(i) ? 'true' : 'false') + '">' +
       '<span class="key">' + String.fromCharCode(65 + i) + '</span>' +
       '<span class="opt-text">' + withImages(opt) + '</span></div>';
   }).join('');
 
   let feedback = '';
   if (revealed) {
-    const ok = chosen === q.answer;
+    const ok = Core.isCorrect(q, chosenRaw);
+    const letters = correctIdx.map((i) => String.fromCharCode(65 + i)).join(', ');
+    const answerText = correctIdx.map((i) => esc(plain(q.options[i]))).join(' · ');
     feedback = '<div class="feedback ' + (ok ? 'ok' : 'no') + '">' +
       '<b>' + (ok ? '✔ Chính xác!' : '✖ Chưa đúng') + '</b> — đáp án đúng: <b>' +
-      String.fromCharCode(65 + q.answer) + '. ' + esc(plain(q.options[q.answer])) + '</b>' +
+      letters + '. ' + answerText + '</b>' +
       '<div class="why">' + (q.explanation ? withImages(q.explanation) : '<span class="small">Câu này chưa có lời giải trong file gốc.</span>') + '</div>' +
       '</div>';
   }
@@ -707,6 +726,7 @@ function runnerHtml() {
     '<div class="qwrap">' +
       '<div class="qmeta">' +
         '<span class="pill ' + (q.chapter ? '' : 'muted') + '">' + esc(q.chapter ? chName(q.chapter) : 'Chưa rõ chương') + '</span>' +
+        (multi ? '<span class="pill amber">Chọn ' + need + ' đáp án</span>' : '') +
         (q.custom ? '<span class="pill amber">Tự thêm</span>' : '') +
         '<span class="small">' + (s.instant ? 'Luyện tập — hiện đáp án ngay' : 'Chế độ thi — nộp bài mới chấm') + '</span>' +
       '</div>' +
@@ -715,13 +735,13 @@ function runnerHtml() {
       feedback +
       '<div class="qnav">' +
         '<button class="secondary sm" data-act="prev"' + (s.index === 0 ? ' disabled' : '') + '>← Câu trước</button>' +
-        '<button class="ghost sm" data-act="clear"' + (chosen === null ? ' disabled' : '') + '>Xoá chọn</button>' +
+        '<button class="ghost sm" data-act="clear"' + (chosenList.length === 0 || revealed ? ' disabled' : '') + '>Xoá chọn</button>' +
         '<span class="push">' +
           (s.index < total - 1 ? '<button data-act="next">Câu tiếp →</button>' : '') +
           '<button class="' + (s.index === total - 1 ? 'success' : 'secondary sm') + '" data-act="submit">Nộp bài ✓</button>' +
         '</span>' +
       '</div>' +
-      '<div class="tiny" style="margin-top:10px">Phím tắt: <span class="kbd">1</span>–<span class="kbd">4</span> / <span class="kbd">A</span>–<span class="kbd">D</span> chọn · ' +
+      '<div class="tiny" style="margin-top:10px">Phím tắt: <span class="kbd">1</span>–<span class="kbd">5</span> / <span class="kbd">A</span>–<span class="kbd">E</span> chọn (câu ' + need + ' đáp án: bấm để chọn/bỏ chọn) · ' +
         '<span class="kbd">←</span><span class="kbd">→</span> chuyển câu · <span class="kbd">F</span> đánh dấu · <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span> nộp bài</div>' +
     '</div>' +
     '<div class="card" style="margin-top:12px">' +
@@ -739,7 +759,7 @@ function recordAnswer(q, chosen) {
   if (s.counted[q.id]) return;   // chỉ tính lần trả lời đầu tiên
   s.counted[q.id] = true;
 
-  const ok = chosen === q.answer;
+  const ok = Core.isCorrect(q, chosen);
   const p = S.progress[q.id] || { seen: 0, correct: 0, box: 0, due: Core.today(), lastSeen: '' };
   p.seen = (p.seen || 0) + 1;
   if (ok) p.correct = (p.correct || 0) + 1;
@@ -777,6 +797,24 @@ function chooseAnswer(i) {
   if (!s) return;
   const q = qOf(s.qids[s.index]);
   if (!q) return;
+
+  /* câu nhiều đáp án: bấm để chọn / bỏ chọn, chốt khi đã chọn đủ */
+  if (Core.isMulti(q)) {
+    const need = Core.requiredCount(q);
+    const cur = Core.chosenSet(s.answers[q.id]);
+    if (s.instant && Core.isComplete(q, cur)) return;        // luyện tập: đã chốt đáp án
+    const pos = cur.indexOf(i);
+    if (pos >= 0) cur.splice(pos, 1);
+    else if (cur.length < need) cur.push(i);
+    else { toast('Câu này chỉ chọn ' + need + ' đáp án — bỏ chọn một đáp án trước'); return; }
+    if (cur.length) s.answers[q.id] = cur.slice().sort((a, b) => a - b);
+    else delete s.answers[q.id];
+    if (Core.isComplete(q, cur)) recordAnswer(q, cur);       // chỉ tính khi chọn đủ
+    saveNow();
+    rerenderRunner();
+    return;
+  }
+
   if (s.instant && Object.prototype.hasOwnProperty.call(s.answers, q.id)) return; // luyện tập: chốt đáp án
   s.answers[q.id] = i;
   recordAnswer(q, i);
@@ -849,7 +887,7 @@ function submitExam(auto) {
   const questions = s.qids.map(qOf).filter(Boolean);
   if (!questions.length) { S.session = null; saveNow(); renderExam(); return; }
 
-  const answered = Object.keys(s.answers).length;
+  const answered = answeredCount(s.qids, s.answers);
   if (!auto && answered < questions.length) {
     if (!confirm('Nộp bài? Bạn còn ' + (questions.length - answered) + ' câu chưa trả lời (sẽ tính là sai).')) return;
   }
@@ -916,14 +954,14 @@ function resultHtml(R) {
     all: items.length,
     wrong: items.filter((x) => !x.pr.ok).length,
     right: items.filter((x) => x.pr.ok).length,
-    blank: items.filter((x) => x.pr.chosen === null).length,
+    blank: items.filter((x) => Core.isEmptyChosen(x.pr.chosen)).length,
     flag: items.filter((x) => R.flags[x.q.id]).length
   };
 
   const shown = items.filter((x) => {
     if (filter === 'wrong') return !x.pr.ok;
     if (filter === 'right') return x.pr.ok;
-    if (filter === 'blank') return x.pr.chosen === null;
+    if (filter === 'blank') return Core.isEmptyChosen(x.pr.chosen);
     if (filter === 'flag') return !!R.flags[x.q.id];
     return true;
   });
@@ -931,10 +969,14 @@ function resultHtml(R) {
   const list = shown.length ? shown.map((x) => {
     const q = x.q;
     const chosen = x.pr.chosen;
+    const correctIdx = Core.correctSet(q);
+    const pickedIdx = Core.chosenSet(chosen);
+    const multiQ = Core.isMulti(q);
     const opts = q.options.map((opt, i) => {
       let cls = 'choice';
-      if (i === q.answer) cls += ' correct';
-      else if (chosen === i) cls += ' incorrect';
+      if (multiQ) cls += ' multi';
+      if (correctIdx.indexOf(i) >= 0) cls += ' correct';
+      else if (pickedIdx.indexOf(i) >= 0) cls += ' incorrect';
       else cls += ' dim';
       return '<div class="' + cls + '"><span class="key">' + String.fromCharCode(65 + i) + '</span>' +
         '<span class="opt-text">' + withImages(opt) + '</span></div>';
@@ -942,8 +984,9 @@ function resultHtml(R) {
     return '<div class="listitem ' + (x.pr.ok ? 'correct' : 'wrong') + '">' +
       '<div class="card-head" style="margin-bottom:6px">' +
         '<span class="pill ' + (x.pr.ok ? 'green' : 'red') + '">' +
-          (x.pr.ok ? 'Đúng' : chosen === null ? 'Bỏ trống' : 'Sai') + '</span>' +
+          (x.pr.ok ? 'Đúng' : Core.isEmptyChosen(chosen) ? 'Bỏ trống' : 'Sai') + '</span>' +
         '<span class="tiny">Câu ' + (x.idx + 1) + (q.chapter ? ' · ' + esc(chName(q.chapter)) : '') +
+          (multiQ ? ' · chọn ' + Core.requiredCount(q) + ' đáp án (bạn chọn ' + pickedIdx.length + ')' : '') +
           (R.flags[q.id] ? ' · ⚑ đã đánh dấu' : '') + '</span>' +
       '</div>' +
       '<h3>' + withImages(q.text) + '</h3>' +
@@ -1037,16 +1080,18 @@ function renderBank() {
   $('bankList').innerHTML = shown.map((q) => {
     const p = S.progress[q.id];
     const acc = p && p.seen ? Math.round((p.correct / p.seen) * 100) + '%' : '—';
+    const correctIdx = Core.correctSet(q);
     return '<div class="listitem">' +
       '<div class="card-head" style="margin-bottom:6px">' +
         '<span class="pill ' + (q.chapter ? '' : 'muted') + '">' + esc(q.chapter ? chName(q.chapter) : 'Chưa rõ chương') + '</span>' +
+        (Core.isMulti(q) ? '<span class="pill amber">' + Core.requiredCount(q) + ' đáp án</span>' : '') +
         '<span class="tiny">' + (p && p.seen ? 'Đã làm ' + p.seen + ' lần · đúng ' + acc : 'Chưa làm') +
           (q.custom ? ' · câu tự thêm' : '') + '</span>' +
       '</div>' +
       '<h3>' + withImages(q.text) + '</h3>' +
       '<div class="small">' + q.options.map((o, i) =>
-        '<div style="' + (i === q.answer ? 'color:var(--green);font-weight:650' : '') + '">' +
-          String.fromCharCode(65 + i) + '. ' + withImages(o) + (i === q.answer ? ' ✓' : '') + '</div>').join('') + '</div>' +
+        '<div style="' + (correctIdx.indexOf(i) >= 0 ? 'color:var(--green);font-weight:650' : '') + '">' +
+          String.fromCharCode(65 + i) + '. ' + withImages(o) + (correctIdx.indexOf(i) >= 0 ? ' ✓' : '') + '</div>').join('') + '</div>' +
       (q.explanation ? '<div class="tiny" style="margin-top:6px"><b>Lời giải:</b> ' + withImages(q.explanation) + '</div>' : '') +
       '<div class="actions">' +
         (q.custom
@@ -1139,8 +1184,10 @@ function renderMistakes() {
       '</div>' +
       (q
         ? '<h3>' + withImages(q.text) + '</h3>' +
-          '<div class="small">Đáp án đúng: <b style="color:var(--green)">' +
-            String.fromCharCode(65 + q.answer) + '. ' + withImages(q.options[q.answer]) + '</b></div>' +
+          '<div class="small">Đáp án đúng' + (Core.isMulti(q) ? ' (chọn ' + Core.requiredCount(q) + ')' : '') +
+            ': <b style="color:var(--green)">' +
+            Core.correctSet(q).map((i) => String.fromCharCode(65 + i) + '. ' + withImages(q.options[i])).join(' · ') +
+            '</b></div>' +
           (q.explanation ? '<div class="tiny" style="margin-top:6px"><b>Lời giải:</b> ' + withImages(q.explanation) + '</div>' : '')
         : '<h3>Câu hỏi không còn trong ngân hàng</h3>' + chosenTxt) +
       '<div class="field" style="margin-top:10px"><label>Nguyên nhân / quy tắc cần nhớ</label>' +
@@ -1694,7 +1741,7 @@ function init() {
   setInterval(() => rotateSnapshot(false), 30 * 60 * 1000);
 
   if (S.session) {
-    const done = Object.keys(S.session.answers || {}).length;
+    const done = answeredCount(S.session.qids, S.session.answers);
     setTimeout(() => toast('Có bài làm dở: ' + done + '/' + S.session.qids.length + ' câu — bấm "Tiếp tục làm"'), 900);
   }
 }
