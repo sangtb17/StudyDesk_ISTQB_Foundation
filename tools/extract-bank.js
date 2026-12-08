@@ -19,7 +19,10 @@ const SRC_DIRS = [path.join(ROOT, 'Theo_Chuong'), path.join(ROOT, 'Bo_de')];
 const ASSET_DIR = path.join(ROOT, 'assets');
 const IMG_DIR = path.join(ASSET_DIR, 'img');
 const BANK_FILE = path.join(ASSET_DIR, 'bank.js');
+const INDEX_FILE = path.join(ROOT, 'index.html');
 const REPORT_FILE = path.join(ROOT, 'reports', 'bank-qa.md');
+/* asset được gắn ?v=<hash> trong index.html để trình duyệt không dùng bản cache sau mỗi lần sinh lại */
+const VERSIONED_ASSETS = ['assets/styles.css', 'assets/core.js', 'assets/bank.js', 'assets/app.js'];
 
 /* ─────────────── marker trong file export ─────────────── */
 // đáp án đúng: các format dùng ngoặc vuông [..] (.doc) hoặc ngoặc tròn (..) (.docx) + 3 kiểu chữ khác nhau
@@ -58,6 +61,27 @@ function collapse(s) {
 
 function sha1(buf) {
   return crypto.createHash('sha1').update(buf).digest('hex');
+}
+
+/* gắn ?v=<hash> cho các asset trong index.html (idempotent) → tránh cache cũ trên GitHub Pages */
+function cacheBustIndex(overrides) {
+  if (!fs.existsSync(INDEX_FILE)) return [];
+  const before = fs.readFileSync(INDEX_FILE, 'utf8');
+  let after = before;
+  const tags = [];
+  for (const rel of VERSIONED_ASSETS) {
+    const abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) continue;
+    /* override: hash theo dữ liệu (bank.js) thay vì toàn file, để chạy lại không đổi dữ liệu ⇒ URL không đổi */
+    const tag = (overrides && overrides.get(rel)) || sha1(fs.readFileSync(abs)).slice(0, 8);
+    tags.push({ rel, tag });
+    const safe = rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    /* khớp "assets/x.js" hoặc "assets/x.js?v=cũ" (cả nháy đơn và nháy kép) */
+    const re = new RegExp('(["\'])' + safe + '(?:\\?v=[^"\']*)?\\1', 'g');
+    after = after.replace(re, (m, q) => q + rel + '?v=' + tag + q);
+  }
+  if (after !== before) fs.writeFileSync(INDEX_FILE, after, 'utf8');
+  return tags;
 }
 
 /* đọc file .doc (HTML export) — tự nhận UTF-8 / UTF-16LE / UTF-16BE */
@@ -654,6 +678,9 @@ function main() {
     'window.ISTQB_BANK = ' + JSON.stringify(bank) + ';\n';
   fs.mkdirSync(ASSET_DIR, { recursive: true });
   fs.writeFileSync(BANK_FILE, jsBody, 'utf8');
+  /* version của bank.js bám theo dữ liệu (questions + exams), không tính generatedAt */
+  const dataTag = sha1(JSON.stringify({ questions, exams })).slice(0, 8);
+  const busted = cacheBustIndex(new Map([['assets/bank.js', dataTag]]));
 
   /* ── thống kê cho báo cáo ── */
   const chCount = {};
@@ -737,6 +764,7 @@ function main() {
   console.log(`✔ ${exams.length} bộ đề (${exams.filter((e) => e.kind === 'exam').length} đề full)`);
   console.log(`✔ ${assetBuffers.size} ảnh → assets/img/ (${(imgBytes / 1048576).toFixed(2)} MB)`);
   console.log('✔ Báo cáo: reports/bank-qa.md');
+  if (busted.length) console.log('✔ index.html: ' + busted.map((t) => t.rel.replace('assets/', '') + '?v=' + t.tag).join(' · '));
   console.log(`  nhiều đáp án ${multiCount} · thiếu đáp án ${skipped.noAnswer.length} · <2 option ${skipped.badOptions.length} · thiếu giải thích ${noExplain} · chưa rõ chương ${noChapter}`);
 
   let broken = 0;
@@ -770,5 +798,6 @@ module.exports = {
   chapterFromExplanation,
   fileMeta,
   dedupeKey,
-  normText
+  normText,
+  cacheBustIndex
 };

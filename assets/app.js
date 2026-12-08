@@ -1321,9 +1321,12 @@ function renderSettings() {
 
   const customN = (S.custom || []).length;
   const hiddenN = (S.hidden || []).length;
+  const genAt = new Date(BANK.generatedAt || Date.now());
+  const genText = genAt.toLocaleDateString('vi-VN') + ' ' +
+    genAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
   $('bankInfo').textContent = ALL.length + ' câu khả dụng · ' + BANK.questions.length + ' câu từ bộ đề gốc · ' +
     customN + ' câu tự thêm' + (hiddenN ? ' · ' + hiddenN + ' câu đã ẩn' : '') +
-    ' · ' + BANK.exams.length + ' bộ đề. Ngân hàng tạo lúc ' + new Date(BANK.generatedAt || Date.now()).toLocaleDateString('vi-VN') + '.';
+    ' · ' + BANK.exams.length + ' bộ đề. Ngân hàng tạo lúc ' + genText + '.';
 }
 
 /* ══════════════════ DỮ LIỆU: XUẤT / NHẬP / XOÁ ══════════════════ */

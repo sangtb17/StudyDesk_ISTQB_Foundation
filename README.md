@@ -36,6 +36,7 @@ Web_Learn/
 │  └─ _inspect.js                       # soi nhanh 1 file đề khi cần debug
 ├─ reports/bank-qa.md                   # báo cáo chất lượng ngân hàng câu hỏi
 ├─ Theo_Chuong/ · Bo_de/                # file đề gốc (.doc = HTML export, .docx = Word)
+├─ .nojekyll                            # tắt Jekyll build trên GitHub Pages
 └─ README.md
 ```
 
@@ -93,6 +94,17 @@ dedupe theo nội dung và ghi báo cáo vào `reports/bank-qa.md`.
 
 > File `.mht` (snapshot trang web thi) chỉ để **tham chiếu/đối chiếu đáp án**, không phải nguồn nạp —
 > ảnh trong đó trỏ URL online nên không trích offline được.
+
+### Cache & deploy (GitHub Pages)
+
+- Mỗi lần chạy `node tools/extract-bank.js`, script tự gắn `?v=<hash>` vào 4 asset trong `index.html`
+  (`styles.css`, `core.js`, `bank.js`, `app.js`) → trình duyệt buộc tải bản mới thay vì dùng cache
+  (GitHub Pages đặt `Cache-Control: max-age=600`). Version của `bank.js` bám theo **dữ liệu**
+  (`questions` + `exams`, không tính `generatedAt`) nên chạy lại mà dữ liệu không đổi thì URL không đổi.
+- Sau khi push: Pages build ~1–2 phút. Nếu vẫn thấy số câu cũ (do chính `index.html` còn trong cache ≤ 10 phút),
+  nhấn `Ctrl+Shift+R` hoặc mở cửa sổ ẩn danh.
+- Repo có `.nojekyll` để Pages bỏ bước build Jekyll (deploy nhanh, không phải xử lý file nặng như `.mht`, `.docx`, font).
+- Kiểm tra bản đang chạy: dòng cuối khung **Ngân hàng câu hỏi** hiện `… bộ đề. Ngân hàng tạo lúc dd/mm/yyyy hh:mm`.
 
 ## 7. Kiểm thử
 

@@ -1,6 +1,6 @@
 # Báo cáo trích ngân hàng câu hỏi ISTQB
 
-- Thời điểm: 2026-12-08T17:25:13.382Z
+- Thời điểm: 2026-12-08T17:34:16.810Z
 - File nguồn: 35 (.doc/.docx trong Theo_Chuong + Bo_de)
 - Instance đọc được: **974**
 - **Câu unique xuất bản: 708**
