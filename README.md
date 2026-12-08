@@ -3,9 +3,9 @@
 Web **luyện đề + theo dõi tiến độ** cho kỳ thi ISTQB Foundation (CTFL v4.0).
 Chạy offline, mở bằng double-click, **không cần cài đặt, không cần server, không dùng thư viện ngoài**.
 
-- **688 câu hỏi** trích tự động từ 34 file đề gốc (`Theo_Chuong/` + `Bo_de/`), có đáp án và lời giải tiếng Việt
+- **708 câu hỏi** trích tự động từ 35 file đề gốc (`Theo_Chuong/` + `Bo_de/`, hỗ trợ `.doc` HTML export và `.docx`), có đáp án và lời giải tiếng Việt
 - **26 câu “chọn 2 đáp án”** (Which TWO / Choose TWO / select two) được chấm theo **tập hợp**: phải chọn đủ và không thừa
-- **33 bộ đề** (22 đề full exam + 11 đề theo chương) → làm lại đúng đề gốc
+- **34 bộ đề** (23 đề full exam + 11 đề theo chương) → làm lại đúng đề gốc
 - **61 hình minh hoạ** (biểu đồ chuyển trạng thái, bảng quyết định…) được trích ra `assets/img/`
 - **Tự động lưu** sau mỗi thao tác, kể cả bài đang làm dở
 
@@ -27,15 +27,15 @@ Web_Learn/
 │  ├─ styles.css                        # design system + dark mode + responsive
 │  ├─ core.js                           # logic thuần (chấm điểm, SRS, thống kê, migrate)
 │  ├─ app.js                            # storage + toàn bộ UI
-│  ├─ bank.js                           # AUTO-GENERATED: 688 câu (26 câu chọn 2 đáp án) + 33 bộ đề
+│  ├─ bank.js                           # AUTO-GENERATED: 708 câu (26 câu chọn 2 đáp án) + 34 bộ đề
 │  └─ img/                              # 61 hình trích từ đề gốc
 ├─ tools/
-│  ├─ extract-bank.js                   # .doc → bank.js + assets/img + báo cáo QA
+│  ├─ extract-bank.js                   # .doc/.docx → bank.js + assets/img + báo cáo QA
 │  ├─ selftest.js                       # test logic + bất biến dữ liệu (82 assert)
 │  ├─ domtest.js                        # smoke test UI bằng DOM giả lập (72 assert)
 │  └─ _inspect.js                       # soi nhanh 1 file đề khi cần debug
 ├─ reports/bank-qa.md                   # báo cáo chất lượng ngân hàng câu hỏi
-├─ Theo_Chuong/ · Bo_de/                # file đề gốc (.doc = HTML export)
+├─ Theo_Chuong/ · Bo_de/                # file đề gốc (.doc = HTML export, .docx = Word)
 └─ README.md
 ```
 
@@ -44,7 +44,7 @@ Web_Learn/
 | Chế độ | Mô tả |
 |---|---|
 | **Thi thử chuẩn** | Đề trộn ngẫu nhiên, chọn 20–60 câu, có đồng hồ đếm ngược, không xem đáp án khi làm, mốc đạt 65% |
-| **Đề gốc** | Làm lại đúng bộ câu của đề FL2024-23 → FL2026-39 (giữ nguyên thứ tự) |
+| **Đề gốc** | Làm lại đúng bộ câu của đề FL2024-23 → FL2026-40 (giữ nguyên thứ tự) |
 | **Theo chương** | Chọn 1 hoặc nhiều chương (1→6) để luyện sâu |
 | **Luyện tập** | Hiện đáp án + lời giải ngay khi chọn |
 | **Câu từng sai** | Chỉ các câu trong sổ lỗi chưa khắc phục |
@@ -79,13 +79,20 @@ Trả lời đúng/sai được tính vào tiến độ **ngay khi chọn** (kh�
 ## 6. Thêm đề mới
 
 ```powershell
-# 1) copy file .doc (HTML export từ web thi) vào Bo_de/ hoặc Theo_Chuong/
+# 1) copy file đề vào Bo_de/ hoặc Theo_Chuong/  (.doc = HTML export, .docx = Word)
 # 2) chạy lại công cụ trích xuất
 node tools/extract-bank.js
 # 3) mở lại web — câu mới xuất hiện, tiến độ cũ giữ nguyên (id câu ổn định theo nội dung)
 ```
 
-Script tự nhận 3 định dạng export (v1 `qblock`, v2 `qtext/opt`, và Word HTML UTF-8/UTF-16), các marker `[Đáp án đúng]`, `[DAP AN DUNG]`, `[BAN DA CHON - DUNG]`, tự trích ảnh base64 hoặc ảnh rời, suy ra chương từ `Refer N.x.x`, dedupe theo nội dung và ghi báo cáo vào `reports/bank-qa.md`.
+Script tự nhận `.doc` (3 định dạng export: v1 `qblock`, v2 `qtext/opt`, Word HTML UTF-8/UTF-16) và `.docx`
+(đọc zip thuần Node, không cần thư viện ngoài); nhận marker `[Đáp án đúng]`, `(Đáp án đúng)`, `[DAP AN DUNG]`,
+`[BAN DA CHON - DUNG]`; bỏ tiền tố `Đề bài:`; chuyển **bảng Word thành dòng `ô 1 | ô 2 | …`** (giữ xuống dòng khi hiển thị);
+tự trích ảnh base64, ảnh rời hoặc ảnh nhúng trong `.docx`; suy ra chương từ `Refer N.x.x`;
+dedupe theo nội dung và ghi báo cáo vào `reports/bank-qa.md`.
+
+> File `.mht` (snapshot trang web thi) chỉ để **tham chiếu/đối chiếu đáp án**, không phải nguồn nạp —
+> ảnh trong đó trỏ URL online nên không trích offline được.
 
 ## 7. Kiểm thử
 
@@ -101,7 +108,7 @@ node --check assets/app.js # kiểm tra cú pháp
 - **26 câu “chọn 2 đáp án”** được nhận diện theo **số marker đáp án đúng** trên phương án trong file gốc (không dựa vào chữ “TWO”), cho chọn nhiều và chấm theo tập hợp. Danh sách + đáp án đúng in trong `reports/bank-qa.md`.
 - **6 câu có chữ “TWO/two” nhưng file gốc chỉ đánh dấu 1 đáp án** (vd: *“Which two of the additional test cases…”*, *“A student needs to score at least 50 points…”*) → giữ dạng chọn 1, ghi trong báo cáo QA để soát tay.
 - **85 câu** không có lời giải trong file gốc → web hiện “Câu này chưa có lời giải”.
-- **135 câu** chưa xác định được chương (không có “Refer N.x.x”, không khớp đề theo chương) → nhóm “Chưa rõ chương”.
+- **137 câu** chưa xác định được chương (không có “Refer N.x.x”, không khớp đề theo chương) → nhóm “Chưa rõ chương”.
 - `localStorage` gắn với trình duyệt + đường dẫn file → **không tự đồng bộ giữa các máy**. Hãy xuất JSON định kỳ.
 - Nếu mở bằng `file://` mà trình duyệt chặn localStorage (một số cấu hình), chạy qua local server:
   `npx serve .` hoặc `python -m http.server` rồi mở `http://localhost:...`.

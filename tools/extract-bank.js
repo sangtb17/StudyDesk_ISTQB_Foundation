@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * extract-bank.js — Trích ngân hàng câu hỏi ISTQB từ các file .doc (thực chất là HTML export)
+ * extract-bank.js — Trích ngân hàng câu hỏi ISTQB từ các file đề gốc
  *
- * Nguồn:  Theo_Chuong/*.doc (đề theo chương)  +  Bo_de/*.doc (đề full exam)
+ * Nguồn:  Theo_Chuong/*  +  Bo_de/*   (.doc = HTML export, .docx = Word/zip)
  * Đích:   assets/bank.js  +  assets/img/*  +  reports/bank-qa.md
  *
  * Chạy:   node tools/extract-bank.js
@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 const ROOT = path.resolve(__dirname, '..');
 const SRC_DIRS = [path.join(ROOT, 'Theo_Chuong'), path.join(ROOT, 'Bo_de')];
@@ -21,10 +22,10 @@ const BANK_FILE = path.join(ASSET_DIR, 'bank.js');
 const REPORT_FILE = path.join(ROOT, 'reports', 'bank-qa.md');
 
 /* ─────────────── marker trong file export ─────────────── */
-// đáp án đúng: 3 format dùng 3 kiểu marker khác nhau
-const MARK_CORRECT = /\[\s*(?:đáp án đúng|dap an dung|bạn đã chọn\s*-\s*đúng|ban da chon\s*-\s*dung)\s*\]/i;
+// đáp án đúng: các format dùng ngoặc vuông [..] (.doc) hoặc ngoặc tròn (..) (.docx) + 3 kiểu chữ khác nhau
+const MARK_CORRECT = /[\[(]\s*(?:đáp án đúng|dap an dung|bạn đã chọn\s*-\s*đúng|ban da chon\s*-\s*dung)\s*[\])]/i;
 // marker cần xoá khỏi nội dung
-const MARK_ANY = /\[\s*(?:đáp án đúng|dap an dung|thí sinh đã chọn|thi sinh da chon|bạn đã chọn\s*-\s*(?:đúng|sai)|ban da chon\s*-\s*(?:dung|sai))\s*\]/gi;
+const MARK_ANY = /[\[(]\s*(?:đáp án đúng|dap an dung|thí sinh đã chọn|thi sinh da chon|bạn đã chọn\s*-\s*(?:đúng|sai)|ban da chon\s*-\s*(?:dung|sai))\s*[\])]/gi;
 
 const HEADING = /^(?:cau hoi|câu hỏi)\s+(\d+)$/i;
 const OPT_START = /^([a-eA-E])\s*[.)]\s*(.*)$/;
@@ -79,8 +80,88 @@ function readHtmlFile(file) {
   return s;
 }
 
-/* đọc ảnh: data-uri base64 hoặc đường dẫn tương đối cạnh file .doc */
-function loadImage(src, docDir) {
+/* đọc entry của file .docx (zip) — không cần thư viện ngoài */
+function readZip(file) {
+  const buf = fs.readFileSync(file);
+  const entries = new Map();
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('không phải file zip: ' + file);
+  const count = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  for (let n = 0; n < count; n++) {
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) break;
+    const method = buf.readUInt16LE(p + 10);
+    const compSize = buf.readUInt32LE(p + 20);
+    const nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30);
+    const cmtLen = buf.readUInt16LE(p + 32);
+    const localOff = buf.readUInt32LE(p + 42);
+    const name = buf.slice(p + 46, p + 46 + nameLen).toString('utf8');
+    const dataStart = localOff + 30 + buf.readUInt16LE(localOff + 26) + buf.readUInt16LE(localOff + 28);
+    const raw = buf.slice(dataStart, dataStart + compSize);
+    try {
+      entries.set(name, method === 0 ? Buffer.from(raw) : zlib.inflateRawSync(raw));
+    } catch (e) { /* entry hỏng → bỏ qua */ }
+    p += 46 + nameLen + extraLen + cmtLen;
+  }
+  return entries;
+}
+
+/* .docx → chuỗi HTML giả (p / br / img) để dùng lại toLines() + tokenizeImages() */
+function readDocxHtml(file) {
+  const zip = readZip(file);
+  const doc = zip.get('word/document.xml');
+  if (!doc) throw new Error('thiếu word/document.xml: ' + file);
+  let xml = doc.toString('utf8');
+
+  /* bảng Word → mỗi hàng 1 dòng "ô 1 | ô 2 | …" (giữ nguyên xuống dòng trong smartJoin) */
+  xml = xml.replace(/<w:tbl\b[^>]*>([\s\S]*?)<\/w:tbl>/g, (m, body) => {
+    const rows = body
+      .replace(/<w:p\b[^>]*\/>/g, '')
+      .replace(/<\/w:p>/g, ' ')
+      .replace(/<\/w:tc>/g, ' | ')
+      .split(/<\/w:tr>/)
+      .map((row) => decodeEntities(row.replace(/<[^>]*>/g, ' ')).replace(/[ \t\u00a0]+/g, ' ').trim())
+      .map((row) => row.replace(/(?:\s*\|\s*)+$/, ''))
+      .filter(Boolean);
+    return '<p>' + rows.join('<br>') + '</p>';
+  });
+
+  /* ảnh nhúng (r:embed → word/media/...) */
+  const rels = zip.get('word/_rels/document.xml.rels');
+  const relMap = new Map();
+  if (rels) {
+    for (const m of rels.toString('utf8').matchAll(/<Relationship\b[^>]*>/g)) {
+      const id = /\bId="([^"]+)"/.exec(m[0]);
+      const tgt = /\bTarget="([^"]+)"/.exec(m[0]);
+      if (id && tgt && !/^https?:/i.test(tgt[1])) relMap.set(id[1], 'word/' + tgt[1].replace(/^\.?\//, ''));
+    }
+  }
+  xml = xml.replace(/<a:blip\b[^>]*\br:embed="([^"]+)"[^>]*\/?>/g, (m, id) => {
+    const target = relMap.get(id);
+    return target ? '<img src="' + target + '">' : ' ';
+  });
+
+  xml = xml.replace(/<w:tab\b[^>]*\/>/g, ' ')
+    .replace(/<w:(?:br|cr)\b[^>]*\/>/g, '<br>')
+    .replace(/<w:p\b[^>]*\/>/g, '')
+    .replace(/<w:p\b[^>]*>/g, '<p>')
+    .replace(/<\/w:p>/g, '</p>');
+
+  return { html: xml, zip };
+}
+
+/* đọc 1 file đề bất kể định dạng: .doc (HTML export) hay .docx (Word/zip) */
+function readSource(file) {
+  if (/\.docx$/i.test(file)) return readDocxHtml(file);
+  return { html: readHtmlFile(file), zip: null };
+}
+
+/* đọc ảnh: data-uri base64, entry trong .docx, hoặc đường dẫn tương đối cạnh file nguồn */
+function loadImage(src, docDir, zip) {
   if (!src) return null;
   src = decodeEntities(src).trim();
   const data = /^data:image\/([a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(src);
@@ -96,6 +177,16 @@ function loadImage(src, docDir) {
   }
   if (/^https?:/i.test(src)) return null; // không tải mạng
   const clean = decodeURIComponent(src.split('#')[0].split('?')[0]).replace(/\\/g, '/');
+  if (zip) {
+    /* ảnh nằm trong chính file .docx (word/media/...) */
+    const hit = zip.get(clean) || zip.get(clean.replace(/^\.?\//, ''));
+    if (hit) {
+      let ext = path.extname(clean).slice(1).toLowerCase() || 'png';
+      if (ext === 'jpeg') ext = 'jpg';
+      return { buf: hit, ext };
+    }
+    return null;
+  }
   const candidates = [
     path.join(docDir, clean),
     path.join(docDir, path.basename(clean)),
@@ -114,11 +205,11 @@ function loadImage(src, docDir) {
 }
 
 /* thay <img> bằng token [[IMG:n]] và thu buffer ảnh của file */
-function tokenizeImages(html, docDir, sink) {
+function tokenizeImages(html, docDir, sink, zip) {
   return html.replace(/<img\b[^>]*>/gi, (tag) => {
     const m = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
     const src = m ? (m[1] || m[2] || m[3] || '') : '';
-    const img = loadImage(src, docDir);
+    const img = loadImage(src, docDir, zip);
     if (!img) return ' ';
     sink.push(img);
     return ` [[IMG:${sink.length - 1}]] `;
@@ -211,7 +302,7 @@ function cleanText(s) {
     .trim();
 }
 
-/* File Word bị ngắt dòng cứng (~60 ký tự) → nối lại, chỉ giữ xuống dòng ở list item */
+/* File Word bị ngắt dòng cứng (~60 ký tự) → nối lại, chỉ giữ xuống dòng ở list item / dòng bảng */
 function smartJoin(lines) {
   let out = '';
   const LIST_START = /^(?:\(?(?:\d{1,2}|[ivx]{1,5})[.)]|[•*\-–—]|TC\s?\d+\s*[.:)]|[A-Z]{1,4}\d*\s*[.:)]\s)/i;
@@ -219,7 +310,8 @@ function smartJoin(lines) {
     const l = rawLine.trim();
     if (!l) continue;
     if (!out) { out = l; continue; }
-    if (LIST_START.test(l) || /[::]$/.test(out)) out += '\n' + l;
+    /* dòng bảng (ô ngăn bằng " | ") và list item luôn đứng riêng 1 dòng */
+    if (LIST_START.test(l) || / \| /.test(l) || /[::]$/.test(out)) out += '\n' + l;
     else out += ' ' + l;
   }
   return out;
@@ -257,7 +349,7 @@ function parseBlock(lines) {
     }
   }
 
-  const text = cleanText(smartJoin(qLines));
+  const text = cleanText(smartJoin(qLines)).replace(/^(?:đề bài|de bai)\s*:\s*/i, '');
   const options = rawOpts.map(cleanOption).filter(Boolean);
   const explanation = cleanText(smartJoin(expLines));
 
@@ -330,12 +422,12 @@ const CHAPTERS = [
   { n: 6, name: 'Chương 6 · Test Tools' }
 ];
 
-function listDocFiles() {
+function listSourceFiles() {
   const out = [];
   for (const dir of SRC_DIRS) {
     if (!fs.existsSync(dir)) continue;
     for (const name of fs.readdirSync(dir)) {
-      if (!/\.doc$/i.test(name)) continue;
+      if (!/\.docx?$/i.test(name)) continue;
       const abs = path.join(dir, name);
       try { if (fs.statSync(abs).isFile()) out.push(abs); } catch (e) { /* ignore */ }
     }
@@ -388,9 +480,9 @@ function bestRecordScore(r) {
 }
 
 function main() {
-  const files = listDocFiles();
+  const files = listSourceFiles();
   if (!files.length) {
-    console.error('Không tìm thấy file .doc nào trong:', SRC_DIRS.join(', '));
+    console.error('Không tìm thấy file .doc/.docx nào trong:', SRC_DIRS.join(', '));
     process.exit(1);
   }
 
@@ -402,8 +494,12 @@ function main() {
   for (const file of files) {
     const meta = fileMeta(file);
     const stat = { file: path.basename(file), meta, total: 0, ok: 0, multi: 0, noAnswer: 0, images: 0 };
-    let raw = '';
-    try { raw = readHtmlFile(file); } catch (e) { raw = ''; }
+    let raw = '', zipMap = null;
+    try {
+      const src = readSource(file);
+      raw = src.html;
+      zipMap = src.zip;
+    } catch (e) { raw = ''; }
     if (!/<(html|body|div|p|h1|h2)\b/i.test(raw)) {
       skipped.notHtml.push(stat.file);
       perFile.push(stat);
@@ -411,7 +507,7 @@ function main() {
     }
 
     const sink = [];
-    const blocks = splitBlocks(toLines(tokenizeImages(raw, path.dirname(file), sink)));
+    const blocks = splitBlocks(toLines(tokenizeImages(raw, path.dirname(file), sink, zipMap)));
     stat.images = sink.length;
     if (!blocks.length) { skipped.noHeadings.push(stat.file); perFile.push(stat); continue; }
 
@@ -573,7 +669,7 @@ function main() {
   L.push('# Báo cáo trích ngân hàng câu hỏi ISTQB');
   L.push('');
   L.push(`- Thời điểm: ${bank.generatedAt}`);
-  L.push(`- File nguồn: ${files.length} (.doc trong Theo_Chuong + Bo_de)`);
+  L.push(`- File nguồn: ${files.length} (.doc/.docx trong Theo_Chuong + Bo_de)`);
   L.push(`- Instance đọc được: **${perFile.reduce((s, x) => s + x.total, 0)}**`);
   L.push(`- **Câu unique xuất bản: ${questions.length}**`);
   L.push(`- Bộ đề: ${exams.length} (đề full: ${exams.filter((e) => e.kind === 'exam').length} · đề theo chương: ${exams.filter((e) => e.kind === 'chapter').length})`);
@@ -664,6 +760,9 @@ if (require.main === module) main();
 
 module.exports = {
   readHtmlFile,
+  readZip,
+  readDocxHtml,
+  readSource,
   toLines,
   splitBlocks,
   parseBlock,

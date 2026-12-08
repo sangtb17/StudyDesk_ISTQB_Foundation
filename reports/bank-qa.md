@@ -1,10 +1,10 @@
 # Báo cáo trích ngân hàng câu hỏi ISTQB
 
-- Thời điểm: 2026-12-08T00:25:19.376Z
-- File nguồn: 34 (.doc trong Theo_Chuong + Bo_de)
-- Instance đọc được: **952**
-- **Câu unique xuất bản: 688**
-- Bộ đề: 33 (đề full: 22 · đề theo chương: 11)
+- Thời điểm: 2026-12-08T17:25:13.382Z
+- File nguồn: 35 (.doc/.docx trong Theo_Chuong + Bo_de)
+- Instance đọc được: **974**
+- **Câu unique xuất bản: 708**
+- Bộ đề: 34 (đề full: 23 · đề theo chương: 11)
 - Câu có hình: 64 · Ảnh trích ra: 61 file (3.18 MB)
 - Câu nhiều đáp án (chọn 2): **26** · Loại bỏ: thiếu đáp án 0 · <2 option 0
 
@@ -12,13 +12,13 @@
 
 | Chương | Số câu |
 |---|---|
-| Chương 1 · Fundamentals of Testing | 103 |
-| Chương 2 · Testing Throughout the SDLC | 104 |
-| Chương 3 · Static Testing | 66 |
-| Chương 4 · Test Analysis and Design | 183 |
-| Chương 5 · Managing the Test Activities | 76 |
+| Chương 1 · Fundamentals of Testing | 108 |
+| Chương 2 · Testing Throughout the SDLC | 109 |
+| Chương 3 · Static Testing | 67 |
+| Chương 4 · Test Analysis and Design | 187 |
+| Chương 5 · Managing the Test Activities | 79 |
 | Chương 6 · Test Tools | 21 |
-| Chưa xác định | 135 |
+| Chưa xác định | 137 |
 
 ## Theo file nguồn
 
@@ -44,6 +44,7 @@
 | FL2025_Exam_43_KetQua_GiaiThich.doc | 25 | 25 | 0 | 0 | 0 | FL2025-43 — FL2025 · Đề 43 |
 | FL2025_Exam_44_KetQua_GiaiThich.doc | 28 | 28 | 1 | 0 | 1 | FL2025-44 — FL2025 · Đề 44 |
 | FL2025_exam_42_KetQua_GiaiThich.doc | 26 | 26 | 1 | 0 | 6 | FL2025-42 — FL2025 · Đề 42 |
+| FL2026- Exam 40 - 22 Câu hỏi, Đáp án và Lời giải.docx | 22 | 22 | 0 | 0 | 0 | FL2026-40 — FL2026 · Đề 40 |
 | FL2026_exam_38_KetQua_GiaiThich.doc | 30 | 30 | 2 | 0 | 1 | FL2026-38 — FL2026 · Đề 38 |
 | FL2026_exam_39_KetQua_GiaiThich.doc | 17 | 17 | 1 | 0 | 2 | FL2026-39 — FL2026 · Đề 39 |
 | FL2020chapter_4_KetQua_GiaiThich.doc | 34 | 34 | 0 | 0 | 0 | FL2020-C4 — Chương 4 · FL2020 |

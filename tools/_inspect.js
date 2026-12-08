@@ -7,10 +7,11 @@ const file = process.argv[2];
 if (!file) { console.error('usage: node tools/_inspect.js <file>'); process.exit(1); }
 const mode = process.argv[3] || '--head';
 
-const raw = X.readHtmlFile(file);
+const src = X.readSource(file);
+const raw = src.html;
 console.log('bytes:', raw.length, '| encoding sample:', JSON.stringify(raw.slice(0, 60)));
 
-const lines = X.toLines(raw);
+const lines = X.toLines(X.tokenizeImages(raw, path.dirname(file), [], src.zip));
 console.log('lines:', lines.length);
 const heads = lines.filter((l) => /cau hoi|câu hỏi/i.test(l));
 console.log('lines containing "hoi":', heads.length);
