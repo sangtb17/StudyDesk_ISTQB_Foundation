@@ -21,7 +21,46 @@ let timerId = null;    // interval của runner
 let AUTH = null;       // { sub, email, name, picture } — tài khoản Google đang dùng
 let SYNCING = false;   // đang đồng bộ (chống chạy song song)
 let syncTimer = null;  // debounce đẩy dữ liệu lên Drive
-let syncInfo = { at: '', fileId: '', error: '' };
+let syncInfo = { at: '', fileId: '', error: '', email: '' };
+let COMPARE = null;      // kết quả "So sánh với Drive"
+let COMPARING = false;
+
+const SYNCINFO_KEY = 'sangtb_studydesk_syncinfo';
+function syncInfoKey() { const sub = accountSub(); return sub ? SYNCINFO_KEY + ':' + sub : SYNCINFO_KEY; }
+
+function saveSyncInfo() {
+  try { localStorage.setItem(syncInfoKey(), JSON.stringify(syncInfo)); } catch (e) { /* ignore */ }
+}
+
+function loadSyncInfo() {
+  syncInfo = { at: '', fileId: '', error: '', email: AUTH ? (AUTH.email || '') : '' };
+  try {
+    const raw = localStorage.getItem(syncInfoKey());
+    if (raw) {
+      const o = JSON.parse(raw) || {};
+      syncInfo = {
+        at: String(o.at || ''),
+        fileId: String(o.fileId || ''),
+        error: String(o.error || ''),
+        email: String(o.email || (AUTH ? AUTH.email : '') || '')
+      };
+    }
+  } catch (e) { /* ignore */ }
+  return syncInfo;
+}
+
+/* "3 phút trước", "hôm qua"… */
+function sinceText(iso) {
+  if (!iso) return '';
+  const t = new Date(iso).getTime();
+  if (!isFinite(t)) return '';
+  const sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (sec < 60) return 'vừa xong';
+  if (sec < 3600) return Math.round(sec / 60) + ' phút trước';
+  if (sec < 86400) return Math.round(sec / 3600) + ' giờ trước';
+  if (sec < 172800) return 'hôm qua';
+  return new Date(iso).toLocaleDateString('vi-VN');
+}
 const $ = (id) => document.getElementById(id);
 
 /* ══════════════════ STATE & LƯU TRỮ ══════════════════ */
@@ -207,6 +246,23 @@ function renderAuth() {
   } else {
     slot.innerHTML = '<button class="secondary" data-act="google-signin">Đăng nhập Google</button>';
   }
+  renderSyncWarn();
+}
+
+/* banner vàng khi đồng bộ nền thất bại (thay vì im lặng) */
+function renderSyncWarn() {
+  const slot = $('syncWarnSlot');
+  if (!slot) return;
+  if (!AUTH || !syncInfo.error) { slot.innerHTML = ''; return; }
+  slot.innerHTML =
+    '<div class="banner" style="border-color:color-mix(in srgb, var(--amber) 35%, transparent)">' +
+      '<div style="flex:1 1 240px"><b>Chưa đồng bộ được với Google Drive</b> — máy khác có thể chưa thấy dữ liệu mới.' +
+        '<div class="tiny" style="margin-top:2px">' + esc(syncInfo.error) + '</div></div>' +
+      '<div class="actions">' +
+        '<button class="secondary sm" data-act="sync-now">Thử lại</button>' +
+        '<button class="ghost sm" data-act="go" data-view="settings">Mở cài đặt</button>' +
+      '</div>' +
+    '</div>';
 }
 
 function renderSyncPanel() {
@@ -215,7 +271,7 @@ function renderSyncPanel() {
   if (document.activeElement && document.activeElement.id === 'setClientId') return; // đang nhập → không vẽ lại
   const cid = Sync ? Sync.clientId() : '';
   const stats = (AUTH && Sync) ? Sync.docStats(Sync.buildDoc(S, deviceId())) : null;
-  const last = syncInfo.at ? new Date(syncInfo.at).toLocaleString('vi-VN') : '';
+  const last = syncInfo.at ? sinceText(syncInfo.at) : '';
 
   let html = '';
   if (!Sync) {
@@ -230,16 +286,20 @@ function renderSyncPanel() {
   html += '<div class="actions" style="margin-top:12px">';
   if (AUTH) {
     html += '<button data-act="sync-now">⟳ Đồng bộ ngay</button>' +
+      '<button class="secondary sm" data-act="sync-compare">' + (COMPARING ? 'Đang so sánh…' : '⇄ So sánh với Drive') + '</button>' +
+      '<button class="secondary sm" data-act="sync-push-force">↑ Ghi đè Drive</button>' +
       '<button class="secondary sm" data-act="google-signout">Đăng xuất</button>';
   } else if (Sync) {
     html += '<button data-act="google-signin">Đăng nhập bằng Google</button>';
   }
   if (Sync && !cid) html += '<button class="secondary sm" data-act="sync-save-clientid">Lưu Client ID</button>';
+  if (Sync) html += '<button class="ghost sm" data-act="sync-diag-export">Tải JSON chẩn đoán</button>';
   html += '</div>';
 
   html += '<div class="syncline">' + (AUTH
     ? 'Đang đồng bộ: <b>' + esc(AUTH.email || AUTH.name || 'Google') + '</b>' +
       (last ? ' · lần cuối ' + esc(last) : ' · chưa đồng bộ') +
+      (syncInfo.fileId ? ' · file ' + esc(String(syncInfo.fileId).slice(0, 8)) + '…' : '') +
       (stats ? ' · ' + stats.attempts + ' lượt thi · ' + stats.questions + ' câu đã làm' : '')
     : 'Dữ liệu được lưu trong thư mục ẩn của app trong Drive của chính bạn — mỗi tài khoản Google một bộ dữ liệu riêng.') + '</div>';
 
@@ -257,15 +317,121 @@ function renderSyncPanel() {
     }
   }
 
+  if (AUTH && COMPARE) html += compareHtml(COMPARE);
+
   if (SYNCING) html += '<div class="syncline">Đang đồng bộ…</div>';
   if (syncInfo.error) html += '<div class="notice red" style="margin-top:10px">' + esc(syncInfo.error) + '</div>';
   panel.innerHTML = html;
 
   const pill = $('syncPill');
   if (pill) {
-    pill.textContent = AUTH ? 'Đã kết nối' : 'Chưa đăng nhập';
-    pill.className = 'pill ' + (AUTH ? 'green' : 'muted');
+    if (!AUTH) { pill.textContent = 'Chưa đăng nhập'; pill.className = 'pill muted'; }
+    else if (syncInfo.error) { pill.textContent = 'Lỗi đồng bộ'; pill.className = 'pill red'; }
+    else if (!syncInfo.at) { pill.textContent = 'Chưa đồng bộ'; pill.className = 'pill amber'; }
+    else { pill.textContent = 'Đồng bộ ' + sinceText(syncInfo.at); pill.className = 'pill green'; }
   }
+  renderSyncWarn();
+}
+
+/* ══ So sánh dữ liệu máy này với Drive ══ */
+function compareHtml(cmp) {
+  if (!cmp) return '';
+  const cell = (a, b) => (a === b ? '<span class="pill green">khớp</span>' : '<span class="pill red">lệch</span>');
+  const rows = [
+    ['Câu lỗi <b>chưa khắc phục</b>', cmp.local.mistakesOpen, cmp.remote.mistakesOpen],
+    ['Tổng câu trong sổ lỗi', cmp.local.mistakesAll, cmp.remote.mistakesAll],
+    ['Lượt thi', cmp.local.attempts, cmp.remote.attempts],
+    ['Câu đã làm', cmp.local.questions, cmp.remote.questions],
+    ['Phút học', cmp.local.minutes, cmp.remote.minutes]
+  ].map((r) => [r[0], String(r[1]), String(r[2]), cell(r[1], r[2])]);
+
+  const listOf = (title, ids) => {
+    if (!ids.length) return '';
+    const shown = ids.slice(0, 12).map((qid) => {
+      const q = qOf(qid);
+      return '• ' + esc(truncate(q ? q.text : qid, 90));
+    }).join('<br>');
+    return '<div class="syncline"><b>' + esc(title) + ' (' + ids.length + ')</b><br>' + shown +
+      (ids.length > 12 ? '<br>… và ' + (ids.length - 12) + ' câu nữa' : '') + '</div>';
+  };
+
+  return '<hr class="hr">' +
+    '<div class="card-head" style="margin-bottom:8px"><h2>So sánh với Google Drive</h2>' +
+      '<span class="pill muted">' + esc(cmp.fileDesc || '') + '</span></div>' +
+    tableHtml(['', 'Máy này', 'Drive', ''], rows) +
+    listOf('Chỉ có ở máy này', cmp.onlyLocal) +
+    listOf('Chỉ có trên Drive', cmp.onlyRemote) +
+    listOf('Khác trạng thái khắc phục / xoá', cmp.stateDiff.map((x) => x.qid)) +
+    '<div class="syncline" style="font-size:12px">Sau khi gộp: ' + cmp.merged.mistakesOpen +
+      ' câu lỗi chưa khắc phục · ' + cmp.merged.attempts + ' lượt thi · ' + cmp.merged.questions + ' câu đã làm</div>';
+}
+
+function compareSync() {
+  if (!Sync || !AUTH) { toast('Hãy đăng nhập Google trước'); return Promise.resolve(false); }
+  if (COMPARING) return Promise.resolve(false);
+  COMPARING = true;
+  COMPARE = null;
+  renderSyncPanel();
+  const localDoc = Sync.buildDoc(S, deviceId());
+  return Sync.pull({ force: true })
+    .then((remote) => {
+      const cmp = Sync.diffDocs(localDoc, remote.doc);
+      cmp.fileDesc = remote.doc
+        ? 'Drive: ' + (remote.file && remote.file.modifiedTime
+          ? new Date(remote.file.modifiedTime).toLocaleString('vi-VN') : 'có dữ liệu')
+        : 'Drive chưa có file';
+      COMPARE = cmp;
+      if (!remote.doc) toast('Drive chưa có dữ liệu đồng bộ');
+      return true;
+    })
+    .catch((e) => {
+      syncInfo.error = syncErrorText(e);
+      saveSyncInfo();
+      toast(syncInfo.error, 6000);
+      return false;
+    })
+    .then((v) => { COMPARING = false; renderSyncPanel(); return v; });
+}
+
+/* ghi đè file trên Drive bằng dữ liệu của máy này (dùng khi Drive bị lệch/hỏng) */
+function forcePush() {
+  if (!Sync || !AUTH) { toast('Hãy đăng nhập Google trước'); return; }
+  if (!confirm('GHI ĐÈ dữ liệu trên Google Drive bằng dữ liệu của MÁY NÀY?\nDữ liệu Drive hiện tại sẽ bị thay thế (máy khác sẽ nhận bản này khi đồng bộ).')) return;
+  Sync.push(Sync.buildDoc(S, deviceId()), syncInfo.fileId || '')
+    .then((up) => {
+      syncInfo = {
+        at: new Date().toISOString(),
+        fileId: (up && up.id) || syncInfo.fileId || '',
+        error: '',
+        email: (AUTH && AUTH.email) || ''
+      };
+      saveSyncInfo();
+      COMPARE = null;
+      toast('Đã ghi đè dữ liệu trên Google Drive');
+      renderSyncPanel();
+    })
+    .catch((e) => {
+      syncInfo.error = syncErrorText(e);
+      saveSyncInfo();
+      toast(syncInfo.error, 6000);
+      renderSyncPanel();
+    });
+}
+
+/* xuất file JSON chẩn đoán để gửi khi cần hỗ trợ */
+function exportDiag() {
+  const doc = Sync ? Sync.buildDoc(S, deviceId()) : null;
+  const payload = {
+    at: new Date().toISOString(),
+    app: 'studydesk-istqb',
+    account: AUTH ? { email: AUTH.email, sub: AUTH.sub } : null,
+    syncInfo: syncInfo,
+    diag: Sync ? Sync.diagnostics() : null,
+    localSummary: doc ? Sync.summaryOf(doc.data) : null,
+    compare: COMPARE
+  };
+  download('StudyDesk_chan_doan_' + Core.today() + '.json', JSON.stringify(payload, null, 2), 'application/json');
+  toast('Đã tải JSON chẩn đoán');
 }
 
 function applyCloudDoc(doc) {
@@ -312,7 +478,14 @@ function syncNow(opts) {
   return Sync.sync(Sync.buildDoc(S, deviceId()), { force: !!opts.force })
     .then((res) => {
       const changed = applyCloudDoc(res.doc);
-      syncInfo = { at: new Date().toISOString(), fileId: res.fileId || '', error: '' };
+      syncInfo = {
+        at: new Date().toISOString(),
+        fileId: res.fileId || '',
+        error: '',
+        email: (AUTH && AUTH.email) || ''
+      };
+      saveSyncInfo();
+      COMPARE = null;
       if (changed) {
         if (CUR === 'exam' && S.session) renderBadges(); else refresh();
       }
@@ -321,6 +494,7 @@ function syncNow(opts) {
     })
     .catch((e) => {
       syncInfo.error = syncErrorText(e);
+      saveSyncInfo();
       if (typeof console !== 'undefined' && console.error) console.error('[StudyDesk sync]', e && (e.message || e));
       if (!opts.silent) toast(syncInfo.error, 6000);
       return false;
@@ -371,6 +545,8 @@ function switchAccount(u) {
   saveNow();
   AUTH = u;
   persistAccount(u);
+  loadSyncInfo();
+  COMPARE = null;
   S = loadState();
   if (guestDoc) applyCloudDoc(Sync.mergeDocs(Sync.buildDoc(S, deviceId()), guestDoc));
   applyTheme();
@@ -389,7 +565,8 @@ function signOutGoogle() {
   if (Sync) Sync.signOut();
   AUTH = null;
   persistAccount(null);
-  syncInfo = { at: '', fileId: '', error: '' };
+  syncInfo = { at: '', fileId: '', error: '', email: '' };
+  COMPARE = null;
   S = loadState();
   applyTheme();
   rebuildAll();
@@ -1934,6 +2111,9 @@ function handleAction(act, el) {
     case 'google-signout': signOutGoogle(); break;
     case 'sync-now': syncNow({ force: true }); break;
     case 'sync-save-clientid': saveClientId(); break;
+    case 'sync-compare': compareSync(); break;
+    case 'sync-push-force': forcePush(); break;
+    case 'sync-diag-export': exportDiag(); break;
 
     case 'clear-attempts':
       if (confirm('Xoá toàn bộ lịch sử làm bài? Tiến độ từng câu vẫn được giữ.')) {
@@ -2052,6 +2232,7 @@ function init() {
     return;
   }
   restoreAccount();
+  loadSyncInfo();
   S = loadState();
   applyTheme();
   rebuildAll();
@@ -2108,6 +2289,12 @@ window.StudyDesk = {
     saveClientId: saveClientId,
     signInGoogle: signInGoogle,
     syncErrorText: syncErrorText,
+    compareSync: compareSync,
+    forcePush: forcePush,
+    exportDiag: exportDiag,
+    getCompare: () => COMPARE,
+    getSyncInfo: () => syncInfo,
+    loadSyncInfo: loadSyncInfo,
     stateKey: stateKey,
     deviceId: deviceId,
     hasPendingSync: () => syncTimer !== null,

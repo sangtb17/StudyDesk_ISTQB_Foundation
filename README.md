@@ -93,6 +93,17 @@ Web vẫn chạy offline như cũ. Khi cần học trên cả điện thoại v�
    > ⚠️ File `client_secret_*.json` tải từ Cloud Console **không** dùng cho web (chỉ cần `client_id`) và **không bao giờ commit** — repo đã có `.gitignore` chặn file này.
 6. Chế độ **Testing**: thêm email người dùng vào *Test users* (≤100 người). Muốn mở cho tất cả: **Publish app** (scope `drive.appdata` không nhạy cảm nên duyệt nhanh).
 
+### Hai máy lệch số (câu lỗi / lượt thi / số câu đã làm)
+
+Trong *Dữ liệu & cài đặt → Đồng bộ Google Drive* luôn có:
+- **Chip tài khoản + pill trạng thái**: ⚪ *Chưa đăng nhập* · 🟡 *Chưa đồng bộ* · 🔴 *Lỗi đồng bộ* · 🟢 *Đồng bộ 3 phút trước* (kèm `file …` rút gọn).
+- **Banner vàng ở đầu trang** khi đồng bộ nền thất bại (máy khác có thể chưa thấy dữ liệu mới) + nút **Thử lại**.
+- Nút **⇄ So sánh với Drive**: bảng đối chiếu *Máy này* ↔ *Drive* (câu lỗi chưa khắc phục · tổng sổ lỗi · lượt thi · câu đã làm · phút học), danh sách **câu chỉ có ở máy này / chỉ có trên Drive / khác trạng thái khắc phục**, cùng dự báo "sau khi gộp".
+- **↑ Ghi đè Drive**: đẩy dữ liệu *máy này* lên Drive (có xác nhận) — dùng khi Drive bị lệch/hỏng.
+- **Tải JSON chẩn đoán**: gói thông tin (email, fileId, lần đồng bộ cuối, lỗi, số liệu 2 phía) để gửi khi cần hỗ trợ.
+
+Quy trình 3 bước khi thấy lệch: ① so **email** ở 2 máy (phải cùng tài khoản) → ② bấm **So sánh với Drive** xem lệch ở dòng nào / câu nào → ③ Drive thiếu thì bấm **Đồng bộ ngay** (tải & gộp), Drive sai thì **Ghi đè Drive** ở máy có dữ liệu đúng.
+
 ### Giới hạn cần biết
 
 - Access token Google sống ~1 giờ, web tự xin lại **im lặng**. Nếu trình duyệt chặn (Safari chống theo dõi, **in-app browser Zalo/Facebook**) → bấm **Đồng bộ ngay** hoặc mở bằng Chrome/Safari.
@@ -157,8 +168,8 @@ dedupe theo nội dung và ghi báo cáo vào `reports/bank-qa.md`.
 ## 8. Kiểm thử
 
 ```powershell
-node tools/selftest.js     # 124 assert: ngày tháng, chấm điểm (1 & nhiều đáp án), buildExam, SRS, thống kê, migrate, bộ đếm theo thiết bị, merge đồng bộ, bất biến bank
-node tools/domtest.js      # 110 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, câu chọn 2 đáp án, nộp bài, các view, đăng nhập + đồng bộ Drive + cộng dồn nhiều máy)
+node tools/selftest.js     # 130 assert: ngày tháng, chấm điểm (1 & nhiều đáp án), buildExam, SRS, thống kê, migrate, bộ đếm theo thiết bị, merge + so sánh đồng bộ, bất biến bank
+node tools/domtest.js      # 119 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, câu chọn 2 đáp án, nộp bài, các view, đăng nhập + đồng bộ Drive + cộng dồn nhiều máy + so sánh/ghi đè)
 node --check assets/app.js; node --check assets/sync.js   # kiểm tra cú pháp
 ```
 

@@ -305,6 +305,60 @@
     };
   }
 
+  /* ── tóm tắt số liệu để đối chiếu máy này ↔ Drive ── */
+  function summaryOf(data) {
+    const d = data || {};
+    const mistakes = isObj(d.mistakes) ? d.mistakes : {};
+    const ids = Object.keys(mistakes).filter((qid) => !mistakes[qid].deleted);
+    const daily = isObj(d.daily) ? d.daily : {};
+    return {
+      mistakesOpen: ids.filter((qid) => !mistakes[qid].fixed).length,
+      mistakesAll: ids.length,
+      attempts: Array.isArray(d.attempts) ? d.attempts.length : 0,
+      questions: isObj(d.progress) ? Object.keys(d.progress).length : 0,
+      minutes: Object.keys(daily).reduce((s, k) => s + num((daily[k] || {}).minutes), 0)
+    };
+  }
+
+  /* so sánh dữ liệu máy này với dữ liệu trên Drive (không ghi gì) */
+  function diffDocs(local, remote) {
+    const a = (local && local.data) || {};
+    const b = (remote && remote.data) || {};
+    const misA = isObj(a.mistakes) ? a.mistakes : {};
+    const misB = isObj(b.mistakes) ? b.mistakes : {};
+    const onlyLocal = [];
+    const onlyRemote = [];
+    const stateDiff = [];
+
+    Object.keys(misA).forEach((qid) => {
+      const x = misA[qid] || {};
+      if (x.deleted) return;
+      const y = misB[qid];
+      if (!y) { onlyLocal.push(qid); return; }
+      if (!!x.fixed !== !!y.fixed || !!x.deleted !== !!y.deleted) {
+        stateDiff.push({
+          qid: qid,
+          local: { fixed: !!x.fixed, deleted: !!x.deleted },
+          remote: { fixed: !!y.fixed, deleted: !!y.deleted }
+        });
+      }
+    });
+    Object.keys(misB).forEach((qid) => {
+      const y = misB[qid] || {};
+      if (y.deleted) return;
+      if (!misA[qid]) onlyRemote.push(qid);
+    });
+
+    return {
+      local: summaryOf(a),
+      remote: summaryOf(b),
+      merged: summaryOf(mergeDocs(local, remote).data),
+      onlyLocal: onlyLocal,
+      onlyRemote: onlyRemote,
+      stateDiff: stateDiff
+    };
+  }
+
   /* ═════════════ Google Drive (chỉ chạy trong trình duyệt) ═════════════ */
   let tokenCache = null;
   let gisLoader = null;
@@ -568,6 +622,8 @@
     applyData: applyData,
     fingerprint: fingerprint,
     docStats: docStats,
+    summaryOf: summaryOf,
+    diffDocs: diffDocs,
     /* ── Google Drive ── */
     clientId: clientId,
     setClientId: setClientId,

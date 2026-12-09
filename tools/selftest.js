@@ -333,6 +333,26 @@ eq('openMistakes bỏ qua tombstone', Core.computeStats({
   mistakes: { a: { deleted: true, fixed: false }, b: { fixed: false }, c: { fixed: true } }
 }, []).openMistakes, 1);
 
+/* ── so sánh máy này ↔ Drive (summaryOf / diffDocs) ── */
+const sumA = Sync.summaryOf(docDevA.data);
+eq('summaryOf: sổ lỗi / lượt thi / câu đã làm', [
+  sumA.mistakesOpen, sumA.mistakesAll, sumA.attempts, sumA.questions
+], [1, 1, 0, 1]);
+const remoteMixed = Sync.buildDoc({
+  mistakes: {
+    q1: { count: 1, by: { devB: 1 }, fixed: true, fixedAt: '2026-03-07T00:00:00.000Z', lastWrong: '2026-03-01' },
+    q2: { count: 1, by: { devB: 1 }, lastWrong: '2026-03-06' }
+  }
+}, 'devB');
+const diffMixed = Sync.diffDocs(docDevA, remoteMixed);
+eq('diffDocs: câu chỉ có ở máy này', diffMixed.onlyLocal, []);
+eq('diffDocs: câu chỉ có trên Drive', diffMixed.onlyRemote, ['q2']);
+eq('diffDocs: câu khác trạng thái khắc phục', diffMixed.stateDiff.map((x) => x.qid), ['q1']);
+eq('diffDocs: sau khi gộp đủ 2 câu, còn 1 câu chưa khắc phục', [
+  diffMixed.merged.mistakesAll, diffMixed.merged.mistakesOpen
+], [2, 1]);
+eq('diffDocs: Drive trống → mọi câu nằm ở máy này', Sync.diffDocs(docDevA, null).onlyLocal, ['q1']);
+
 /* ═══════════ 7. bất biến ngân hàng câu hỏi ═══════════ */
 global.window = {};
 require(path.join(ROOT, 'assets', 'bank.js'));

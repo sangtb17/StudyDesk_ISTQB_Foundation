@@ -593,11 +593,50 @@ Promise.resolve()
     ok('Đăng nhập: đã tạo file đồng bộ trên Drive', fetchLog.some((u) => /upload\/drive\/v3\/files/.test(u)));
     ok('Đăng nhập: header hiện email tài khoản',
       /demo@gmail\.com/.test(elements.get('authSlot').innerHTML || ''));
-    ok('Đăng nhập: panel chuyển sang "Đã kết nối"',
-      elements.get('syncPill').textContent === 'Đã kết nối', elements.get('syncPill').textContent);
+    ok('Đăng nhập: pill báo đã đồng bộ gần đây',
+      /Đồng bộ/.test(elements.get('syncPill').textContent || ''), elements.get('syncPill').textContent);
+    ok('Đăng nhập: syncInfo được lưu bền (có fileId)',
+      /fileId/.test(localStorageStub.getItem('sangtb_studydesk_syncinfo:u-demo') || ''));
     ok('Đăng nhập: chẩn đoán báo có token', S2.diagnostics().hasToken === true);
     click({ act: 'toggle-fixed', qid: shardQid });
     ok('Đăng nhập: mọi thay đổi được lên lịch đẩy Drive', T.hasPendingSync() === true);
+  })
+  /* ── Phase 2: so sánh máy này ↔ Drive, ghi đè, xuất chẩn đoán ── */
+  .then(() => T.compareSync())
+  .then(() => {
+    const cmp = T.getCompare();
+    ok('So sánh: có đủ 3 bộ số local/Drive/sau-gộp', !!cmp && !!cmp.local && !!cmp.remote && !!cmp.merged);
+    ok('So sánh: Drive trống → câu lỗi "chỉ có ở máy này"',
+      !!cmp && cmp.onlyRemote.length === 0 && cmp.onlyLocal.length >= 1,
+      cmp && [cmp.onlyLocal.length, cmp.onlyRemote.length]);
+    ok('So sánh: panel hiện bảng so sánh',
+      /So sánh với Google Drive/.test(elements.get('syncPanel').innerHTML || ''));
+    const pushBefore = fetchLog.filter((u) => /upload\/drive/.test(u)).length;
+    T.forcePush();
+    return new Promise((res) => setTimeout(res, 80)).then(() => ({ pushBefore: pushBefore }));
+  })
+  .then((ctx) => {
+    const pushAfter = fetchLog.filter((u) => /upload\/drive/.test(u)).length;
+    ok('Ghi đè Drive: phát thêm đúng 1 lần upload', pushAfter === ctx.pushBefore + 1, [ctx.pushBefore, pushAfter]);
+    const failsBefore = fails.length;
+    T.exportDiag();
+    ok('JSON chẩn đoán: xuất được không lỗi', fails.length === failsBefore);
+  })
+  /* ── lỗi mạng phải hiện banner, không im lặng ── */
+  .then(() => {
+    const goodFetch = sandbox.fetch;
+    const realConsole = sandbox.console;
+    sandbox.fetch = () => Promise.reject(new Error('mất mạng'));
+    sandbox.console = { log: realConsole.log, warn: realConsole.warn, error: () => {} };
+    return T.syncNow({}).then(() => { sandbox.fetch = goodFetch; sandbox.console = realConsole; });
+  })
+  .then(() => {
+    ok('Lỗi đồng bộ: pill chuyển "Lỗi đồng bộ"',
+      elements.get('syncPill').textContent === 'Lỗi đồng bộ', elements.get('syncPill').textContent);
+    ok('Lỗi đồng bộ: banner cảnh báo hiện ở header',
+      /Chưa đồng bộ được/.test(elements.get('syncWarnSlot').innerHTML || ''));
+    ok('Lỗi đồng bộ: lỗi được lưu lại (không im lặng)', /mất mạng/.test(T.getSyncInfo().error || ''),
+      T.getSyncInfo().error);
   })
   .catch((e) => { fails.push('luồng đăng nhập (async) → ' + (e && e.message)); })
   .then(summary);
