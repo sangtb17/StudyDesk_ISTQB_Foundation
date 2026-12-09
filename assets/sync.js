@@ -160,8 +160,52 @@
     return out;
   }
 
-  function mistakeEventTime(m) {
-    return [str(m && m.fixedAt), str(m && m.deletedAt), str(m && m.lastWrong)].sort().pop() || '';
+  /* ── phân xử trạng thái lỗi ĐỐI XỨNG: merge(a,b) === merge(b,a) ⇒ 2 máy hội tụ ── */
+  function wrongAt(m) {
+    const at = str(m && m.lastWrongAt);
+    if (at) return at;
+    const d = str(m && m.lastWrong);
+    return d ? d + 'T00:00:00.000Z' : '';
+  }
+
+  function pickFixed(x, y) {
+    const fx = str(x.fixedAt);
+    const fy = str(y.fixedAt);
+    const wx = wrongAt(x);
+    const wy = wrongAt(y);
+    if (fx && fy) {
+      if (fx !== fy) return fx > fy ? x : y;
+      if (x.fixed !== y.fixed) return x.fixed ? x : y;
+      return x;
+    }
+    if (fx && !fy) return fx >= wy ? x : y;      // sửa SAU lần sai cuối của bên kia
+    if (!fx && fy) return fy >= wx ? y : x;
+    /* dữ liệu cũ không có mốc thời gian → "đã khắc phục" thắng */
+    if (x.fixed !== y.fixed) return x.fixed ? x : y;
+    return wx >= wy ? x : y;
+  }
+
+  function pickDeleted(x, y) {
+    const dx = str(x.deletedAt);
+    const dy = str(y.deletedAt);
+    const wx = wrongAt(x);
+    const wy = wrongAt(y);
+    if (dx && dy) {
+      if (dx !== dy) return dx > dy ? x : y;
+      return x.deleted ? x : y;
+    }
+    if (dx && !dy) return dx >= wy ? x : y;      // xoá SAU lần sai cuối của bên kia
+    if (!dx && dy) return dy >= wx ? y : x;
+    if (x.deleted !== y.deleted) return x.deleted ? x : y;
+    return x;
+  }
+
+  function pickReason(x, y) {
+    const rx = str(x.reason);
+    const ry = str(y.reason);
+    if (!rx) return y;
+    if (!ry) return x;
+    return str(x.reasonAt) >= str(y.reasonAt) ? x : y;
   }
 
   function mergeMistakes(a, b) {
@@ -177,23 +221,25 @@
           fixed: !!m.fixed,
           fixedAt: str(m.fixedAt),
           lastWrong: str(m.lastWrong),
+          lastWrongAt: str(m.lastWrongAt),
           deleted: !!m.deleted,
           deletedAt: str(m.deletedAt)
         };
         const cur = out[qid];
         if (!cur) { out[qid] = rec; return; }
-        /* sự kiện nào mới hơn (khắc phục / xoá / sai lại) thì quyết định trạng thái */
-        const newer = mistakeEventTime(rec) > mistakeEventTime(cur) ? rec : cur;
-        const older = newer === rec ? cur : rec;
+        const fw = pickFixed(cur, rec);
+        const dw = pickDeleted(cur, rec);
+        const rw = pickReason(cur, rec);
         out[qid] = {
           by: mergeCountMap(cur.by, rec.by),
-          reason: newer.reason || older.reason,
-          reasonAt: maxIso(newer.reasonAt, older.reasonAt),
-          fixed: newer.fixed,
-          fixedAt: maxIso(newer.fixedAt, older.fixedAt),
-          lastWrong: maxIso(newer.lastWrong, older.lastWrong),
-          deleted: newer.deleted,
-          deletedAt: maxIso(newer.deletedAt, older.deletedAt)
+          reason: str(rw.reason),
+          reasonAt: maxIso(cur.reasonAt, rec.reasonAt),
+          fixed: !!fw.fixed,
+          fixedAt: str(fw.fixedAt),
+          lastWrong: maxIso(cur.lastWrong, rec.lastWrong),
+          lastWrongAt: maxIso(wrongAt(cur), wrongAt(rec)),
+          deleted: !!dw.deleted,
+          deletedAt: str(dw.deletedAt)
         };
       });
     };

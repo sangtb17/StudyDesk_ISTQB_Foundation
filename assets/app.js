@@ -33,7 +33,7 @@ function saveSyncInfo() {
 }
 
 function loadSyncInfo() {
-  syncInfo = { at: '', fileId: '', error: '', email: AUTH ? (AUTH.email || '') : '' };
+  syncInfo = { at: '', fileId: '', error: '', email: AUTH ? (AUTH.email || '') : '', lastAction: '', changed: null };
   try {
     const raw = localStorage.getItem(syncInfoKey());
     if (raw) {
@@ -42,7 +42,9 @@ function loadSyncInfo() {
         at: String(o.at || ''),
         fileId: String(o.fileId || ''),
         error: String(o.error || ''),
-        email: String(o.email || (AUTH ? AUTH.email : '') || '')
+        email: String(o.email || (AUTH ? AUTH.email : '') || ''),
+        lastAction: String(o.lastAction || ''),
+        changed: o.changed || null
       };
     }
   } catch (e) { /* ignore */ }
@@ -285,8 +287,10 @@ function renderSyncPanel() {
   }
   html += '<div class="actions" style="margin-top:12px">';
   if (AUTH) {
-    html += '<button data-act="sync-now">⟳ Đồng bộ ngay</button>' +
-      '<button class="secondary sm" data-act="sync-compare">' + (COMPARING ? 'Đang so sánh…' : '⇄ So sánh với Drive') + '</button>' +
+    html += '<button class="secondary" data-act="sync-pull">⬇ Kéo về máy</button>' +
+      '<button data-act="sync-push">⬆ Đẩy lên Drive</button>' +
+      '<button class="secondary sm" data-act="sync-now">⟳ Đồng bộ ngay</button>' +
+      '<button class="secondary sm" data-act="sync-compare">' + (COMPARING ? 'Đang so sánh…' : '⇄ So sánh') + '</button>' +
       '<button class="secondary sm" data-act="sync-push-force">↑ Ghi đè Drive</button>' +
       '<button class="secondary sm" data-act="google-signout">Đăng xuất</button>';
   } else if (Sync) {
@@ -302,6 +306,13 @@ function renderSyncPanel() {
       (syncInfo.fileId ? ' · file ' + esc(String(syncInfo.fileId).slice(0, 8)) + '…' : '') +
       (stats ? ' · ' + stats.attempts + ' lượt thi · ' + stats.questions + ' câu đã làm' : '')
     : 'Dữ liệu được lưu trong thư mục ẩn của app trong Drive của chính bạn — mỗi tài khoản Google một bộ dữ liệu riêng.') + '</div>';
+
+  if (AUTH && syncInfo.lastAction) {
+    const actLabel = { pull: 'Kéo về', push: 'Đẩy lên', sync: 'Đồng bộ', override: 'Ghi đè Drive' }[syncInfo.lastAction] || 'Đồng bộ';
+    html += '<div class="syncline" style="font-size:12px">Lần cuối: <b>' + esc(actLabel) + '</b>' +
+      (syncInfo.at ? ' · ' + esc(sinceText(syncInfo.at)) : '') +
+      (syncInfo.changed ? ' · ' + esc(changeText(syncInfo.changed)) : '') + '</div>';
+  }
 
   const diag = Sync ? Sync.diagnostics() : null;
   if (diag) {
@@ -403,7 +414,9 @@ function forcePush() {
         at: new Date().toISOString(),
         fileId: (up && up.id) || syncInfo.fileId || '',
         error: '',
-        email: (AUTH && AUTH.email) || ''
+        email: (AUTH && AUTH.email) || '',
+        lastAction: 'override',
+        changed: null
       };
       saveSyncInfo();
       COMPARE = null;
@@ -432,6 +445,103 @@ function exportDiag() {
   };
   download('StudyDesk_chan_doan_' + Core.today() + '.json', JSON.stringify(payload, null, 2), 'application/json');
   toast('Đã tải JSON chẩn đoán');
+}
+
+/* đếm thay đổi giữa 2 bản tóm tắt để báo "kéo về / đẩy lên được gì" */
+function diffCounts(before, after) {
+  const b = before || {};
+  const a = after || {};
+  return {
+    mistakes: (a.mistakesAll || 0) - (b.mistakesAll || 0),
+    fixed: (b.mistakesOpen || 0) - (a.mistakesOpen || 0),   // >0 = có thêm câu được khắc phục
+    attempts: (a.attempts || 0) - (b.attempts || 0),
+    questions: (a.questions || 0) - (b.questions || 0),
+    minutes: (a.minutes || 0) - (b.minutes || 0)
+  };
+}
+
+function changeText(ch) {
+  const c = ch || {};
+  const bits = [];
+  if (c.fixed > 0) bits.push('+' + c.fixed + ' câu khắc phục');
+  if (c.fixed < 0) bits.push(Math.abs(c.fixed) + ' câu mở lại');
+  if (c.attempts > 0) bits.push('+' + c.attempts + ' lượt thi');
+  if (c.questions > 0) bits.push('+' + c.questions + ' câu đã làm');
+  if (c.minutes > 0) bits.push('+' + c.minutes + ' phút');
+  if (c.mistakes > 0) bits.push('+' + c.mistakes + ' câu vào sổ lỗi');
+  return bits.length ? bits.join(' · ') : 'không có thay đổi';
+}
+
+/* ⬇ KÉO VỀ: lấy dữ liệu trên Drive, gộp vào máy — KHÔNG đẩy lên */
+function pullOnly() {
+  if (!Sync || !AUTH) { toast('Hãy đăng nhập Google trước'); return Promise.resolve(false); }
+  if (SYNCING) return Promise.resolve(false);
+  SYNCING = true;
+  renderAuth(); renderSyncPanel();
+  const before = Sync.summaryOf(Sync.buildDoc(S, deviceId()).data);
+  return Sync.pull({ force: true })
+    .then((remote) => {
+      if (!remote.doc) { toast('Drive chưa có dữ liệu để kéo về'); return false; }
+      const changed = applyCloudDoc(Sync.mergeDocs(Sync.buildDoc(S, deviceId()), remote.doc));
+      const after = Sync.summaryOf(Sync.buildDoc(S, deviceId()).data);
+      syncInfo = {
+        at: new Date().toISOString(),
+        fileId: (remote.file && remote.file.id) || syncInfo.fileId || '',
+        error: '',
+        email: (AUTH && AUTH.email) || '',
+        lastAction: 'pull',
+        changed: diffCounts(before, after)
+      };
+      saveSyncInfo();
+      if (changed) { if (CUR === 'exam' && S.session) renderBadges(); else refresh(); }
+      toast('⬇ Đã kéo từ Drive: ' + changeText(syncInfo.changed));
+      return true;
+    })
+    .catch((e) => {
+      syncInfo.error = syncErrorText(e);
+      saveSyncInfo();
+      if (typeof console !== 'undefined' && console.error) console.error('[StudyDesk pull]', e && (e.message || e));
+      toast(syncInfo.error, 6000);
+      return false;
+    })
+    .then((v) => { SYNCING = false; renderAuth(); renderSyncPanel(); return v; });
+}
+
+/* ⬆ ĐẨY LÊN: kéo về + gộp (không mất dữ liệu máy khác) rồi ghi lên Drive */
+function pushMerge() {
+  if (!Sync || !AUTH) { toast('Hãy đăng nhập Google trước'); return Promise.resolve(false); }
+  if (SYNCING) return Promise.resolve(false);
+  SYNCING = true;
+  renderAuth(); renderSyncPanel();
+  const before = Sync.summaryOf(Sync.buildDoc(S, deviceId()).data);
+  return Sync.sync(Sync.buildDoc(S, deviceId()), { force: true })
+    .then((res) => {
+      applyCloudDoc(res.doc);
+      const after = Sync.summaryOf(Sync.buildDoc(S, deviceId()).data);
+      syncInfo = {
+        at: new Date().toISOString(),
+        fileId: res.fileId || syncInfo.fileId || '',
+        error: '',
+        email: (AUTH && AUTH.email) || '',
+        lastAction: 'push',
+        changed: diffCounts(before, after)
+      };
+      saveSyncInfo();
+      COMPARE = null;
+      toast(res.pushed
+        ? '⬆ Đã đẩy lên Drive: ' + after.mistakesAll + ' câu lỗi · ' + after.attempts + ' lượt thi'
+        : 'Drive đã có dữ liệu mới nhất');
+      if (CUR === 'exam' && S.session) renderBadges(); else refresh();
+      return true;
+    })
+    .catch((e) => {
+      syncInfo.error = syncErrorText(e);
+      saveSyncInfo();
+      if (typeof console !== 'undefined' && console.error) console.error('[StudyDesk push]', e && (e.message || e));
+      toast(syncInfo.error, 6000);
+      return false;
+    })
+    .then((v) => { SYNCING = false; renderAuth(); renderSyncPanel(); return v; });
 }
 
 function applyCloudDoc(doc) {
@@ -475,14 +585,19 @@ function syncNow(opts) {
   renderAuth();
   renderSyncPanel();
 
+  const before = Sync.summaryOf(Sync.buildDoc(S, deviceId()).data);
+
   return Sync.sync(Sync.buildDoc(S, deviceId()), { force: !!opts.force })
     .then((res) => {
       const changed = applyCloudDoc(res.doc);
+      const after = Sync.summaryOf(Sync.buildDoc(S, deviceId()).data);
       syncInfo = {
         at: new Date().toISOString(),
         fileId: res.fileId || '',
         error: '',
-        email: (AUTH && AUTH.email) || ''
+        email: (AUTH && AUTH.email) || '',
+        lastAction: 'sync',
+        changed: diffCounts(before, after)
       };
       saveSyncInfo();
       COMPARE = null;
@@ -2110,6 +2225,8 @@ function handleAction(act, el) {
     case 'google-signin': signInGoogle(); break;
     case 'google-signout': signOutGoogle(); break;
     case 'sync-now': syncNow({ force: true }); break;
+    case 'sync-pull': pullOnly(); break;
+    case 'sync-push': pushMerge(); break;
     case 'sync-save-clientid': saveClientId(); break;
     case 'sync-compare': compareSync(); break;
     case 'sync-push-force': forcePush(); break;
@@ -2290,6 +2407,8 @@ window.StudyDesk = {
     signInGoogle: signInGoogle,
     syncErrorText: syncErrorText,
     compareSync: compareSync,
+    pullOnly: pullOnly,
+    pushMerge: pushMerge,
     forcePush: forcePush,
     exportDiag: exportDiag,
     getCompare: () => COMPARE,

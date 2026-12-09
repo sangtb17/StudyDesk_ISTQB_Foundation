@@ -463,6 +463,7 @@
     e.by = by;
     e.count = sumCounts(by);
     e.lastWrong = dateStr || today();
+    e.lastWrongAt = new Date().toISOString();   // mốc có giờ để merge phân xử chính xác
     e.fixed = false;
     e.fixedAt = '';
     e.deleted = false;
@@ -495,6 +496,7 @@
       if (m.fixed === undefined) m.fixed = false;
       if (m.fixedAt === undefined) m.fixedAt = '';
       if (m.lastWrong === undefined) m.lastWrong = '';
+      if (m.lastWrongAt === undefined) m.lastWrongAt = '';
       if (m.deleted === undefined) m.deleted = false;
       if (m.deletedAt === undefined) m.deletedAt = '';
       mistakes[k] = m;

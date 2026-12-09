@@ -622,6 +622,50 @@ Promise.resolve()
     T.exportDiag();
     ok('JSON chẩn đoán: xuất được không lỗi', fails.length === failsBefore);
   })
+  /* ── Kéo về / Đẩy lên ── */
+  .then(() => {
+    /* Drive giả lập có dữ liệu của máy khác */
+    sandbox.fetch = (url, init) => {
+      const u = String(url);
+      const method = (init && init.method) || 'GET';
+      fetchLog.push(method + ' ' + u);
+      let body = {};
+      if (/userinfo/.test(u)) body = { sub: 'u-demo', email: 'demo@gmail.com', name: 'Demo', picture: '' };
+      else if (/upload\/drive\/v3\/files/.test(u)) body = { id: 'file-demo', modifiedTime: new Date().toISOString() };
+      else if (/alt=media/.test(u)) body = {
+        app: 'studydesk-istqb', v: 2, at: '2026-12-09T10:00:00.000Z', dev: 'devRemote',
+        data: {
+          mistakes: { 'q-remote': { count: 1, by: { devRemote: 1 }, reason: 'từ máy kia', fixed: true, fixedAt: '', lastWrong: '2026-03-01' } },
+          progress: { 'q-remote': { seen: 1, correct: 0, box: 0, due: '2026-03-02', lastSeen: '2026-03-01', by: { devRemote: { seen: 1, correct: 0 } } } },
+          attempts: [{ id: 'att-remote', at: '2026-12-09T09:00:00.000Z', date: '2026-12-09', percent: 80, total: 10, correct: 8 }],
+          daily: {}, custom: [], hidden: []
+        }
+      };
+      else if (/drive\/v3\/files\?/.test(u)) body = { files: [{ id: 'file-demo', name: 'istqb-studydesk-v2.json', modifiedTime: '2026-12-09T10:00:00.000Z' }] };
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+    };
+    const uploadsBefore = fetchLog.filter((u) => /upload\/drive/.test(u)).length;
+    return T.pullOnly().then(() => ({ uploadsBefore: uploadsBefore }));
+  })
+  .then((ctx) => {
+    const uploadsAfter = fetchLog.filter((u) => /upload\/drive/.test(u)).length;
+    ok('Kéo về: nhận câu lỗi từ Drive', !!T.getState().mistakes['q-remote']);
+    ok('Kéo về: nhận lượt thi từ Drive', T.getState().attempts.some((a) => a.id === 'att-remote'));
+    ok('Kéo về: KHÔNG ghi lên Drive', uploadsAfter === ctx.uploadsBefore, [ctx.uploadsBefore, uploadsAfter]);
+    ok('Kéo về: panel ghi "Lần cuối: Kéo về"',
+      /Lần cuối: <b>Kéo về<\/b>/.test(elements.get('syncPanel').innerHTML || ''));
+    const beforePush = fetchLog.filter((u) => /upload\/drive/.test(u)).length;
+    return T.pushMerge().then(() => beforePush);
+  })
+  .then((beforePush) => {
+    const afterPush = fetchLog.filter((u) => /upload\/drive/.test(u)).length;
+    ok('Đẩy lên: có ghi lên Drive', afterPush === beforePush + 1, [beforePush, afterPush]);
+    ok('Đẩy lên: panel ghi "Lần cuối: Đẩy lên"',
+      /Lần cuối: <b>Đẩy lên<\/b>/.test(elements.get('syncPanel').innerHTML || ''));
+    ok('Panel có 2 nút Kéo về / Đẩy lên',
+      /data-act="sync-pull"/.test(elements.get('syncPanel').innerHTML || '') &&
+      /data-act="sync-push"/.test(elements.get('syncPanel').innerHTML || ''));
+  })
   /* ── lỗi mạng phải hiện banner, không im lặng ── */
   .then(() => {
     const goodFetch = sandbox.fetch;

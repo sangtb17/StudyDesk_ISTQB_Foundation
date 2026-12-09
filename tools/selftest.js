@@ -353,6 +353,55 @@ eq('diffDocs: sau khi gộp đủ 2 câu, còn 1 câu chưa khắc phục', [
 ], [2, 1]);
 eq('diffDocs: Drive trống → mọi câu nằm ở máy này', Sync.diffDocs(docDevA, null).onlyLocal, ['q1']);
 
+/* ── merge lỗi phải ĐỐI XỨNG & HỘI TỤ (2 máy không đảo trạng thái qua lại) ── */
+const legacyFixed = { mistakes: { q1: { count: 1, by: { devA: 1 }, fixed: true, fixedAt: '', lastWrong: '2026-03-01' } } };
+const legacyOpen = { mistakes: { q1: { count: 1, by: { devB: 1 }, fixed: false, fixedAt: '', lastWrong: '2026-03-01' } } };
+const mAB = Sync.mergeDocs(Sync.buildDoc(legacyFixed, 'devA'), Sync.buildDoc(legacyOpen, 'devB')).data.mistakes.q1;
+const mBA = Sync.mergeDocs(Sync.buildDoc(legacyOpen, 'devB'), Sync.buildDoc(legacyFixed, 'devA')).data.mistakes.q1;
+eq('đối xứng: hoà không mốc → "đã khắc phục" thắng', [mAB.fixed, mBA.fixed], [true, true]);
+eq('đối xứng: count vẫn cộng dồn 2 máy', [mAB.count, mBA.count], [2, 2]);
+
+const fixAfter = { mistakes: { q1: { count: 1, by: { devA: 1 }, fixed: true, fixedAt: '2026-03-07T10:00:00.000Z', lastWrong: '2026-03-01' } } };
+const wrongBefore = { mistakes: { q1: { count: 1, by: { devB: 1 }, fixed: false, fixedAt: '', lastWrong: '2026-03-06', lastWrongAt: '2026-03-06T09:00:00.000Z' } } };
+const wrongAfterFix = { mistakes: { q1: { count: 1, by: { devC: 1 }, fixed: false, fixedAt: '', lastWrong: '2026-03-08', lastWrongAt: '2026-03-08T09:00:00.000Z' } } };
+eq('sửa SAU lần sai cuối → đã khắc phục (cả 2 thứ tự)', [
+  Sync.mergeDocs(Sync.buildDoc(fixAfter, 'devA'), Sync.buildDoc(wrongBefore, 'devB')).data.mistakes.q1.fixed,
+  Sync.mergeDocs(Sync.buildDoc(wrongBefore, 'devB'), Sync.buildDoc(fixAfter, 'devA')).data.mistakes.q1.fixed
+], [true, true]);
+eq('sai lại SAU khi sửa → mở lại (cả 2 thứ tự)', [
+  Sync.mergeDocs(Sync.buildDoc(fixAfter, 'devA'), Sync.buildDoc(wrongAfterFix, 'devC')).data.mistakes.q1.fixed,
+  Sync.mergeDocs(Sync.buildDoc(wrongAfterFix, 'devC'), Sync.buildDoc(fixAfter, 'devA')).data.mistakes.q1.fixed
+], [false, false]);
+
+const unfixedLater = { mistakes: { q1: { count: 1, by: { devA: 1 }, fixed: false, fixedAt: '2026-03-09T10:00:00.000Z', lastWrong: '2026-03-01' } } };
+eq('bấm "Mở lại" (có mốc) → không bị bật lại', [
+  Sync.mergeDocs(Sync.buildDoc(unfixedLater, 'devA'), Sync.buildDoc(legacyFixed, 'devB')).data.mistakes.q1.fixed,
+  Sync.mergeDocs(Sync.buildDoc(legacyFixed, 'devB'), Sync.buildDoc(unfixedLater, 'devA')).data.mistakes.q1.fixed
+], [false, false]);
+
+const deleteAt = { mistakes: { q1: { count: 1, by: { devA: 1 }, deleted: true, deletedAt: '2026-03-02T10:00:00.000Z', lastWrong: '2026-03-01' } } };
+eq('xoá lỗi → ẩn; sai lại sau đó → hiện lại', [
+  Sync.mergeDocs(Sync.buildDoc(deleteAt, 'devA'), Sync.buildDoc(legacyFixed, 'devB')).data.mistakes.q1.deleted,
+  Sync.mergeDocs(Sync.buildDoc(deleteAt, 'devA'), Sync.buildDoc(wrongAfterFix, 'devC')).data.mistakes.q1.deleted
+], [true, false]);
+
+/* mô phỏng 2 máy đẩy/kéo 3 vòng → phải hội tụ về cùng trạng thái */
+let devAState2 = { mistakes: { q1: { count: 2, by: { devA: 2 }, fixed: false, lastWrong: '2026-03-01' } } };
+let devBState2 = { mistakes: { q1: { count: 1, by: { devB: 1 }, fixed: true, lastWrong: '2026-03-01' } } };
+let cloudDoc = null;
+for (let i = 0; i < 3; i++) {
+  devAState2 = Sync.mergeDocs(Sync.buildDoc(devAState2, 'devA'), cloudDoc).data;   // A kéo + gộp
+  cloudDoc = Sync.buildDoc(devAState2, 'devA');                                    // A đẩy
+  devBState2 = Sync.mergeDocs(Sync.buildDoc(devBState2, 'devB'), cloudDoc).data;   // B kéo + gộp
+  cloudDoc = Sync.buildDoc(devBState2, 'devB');                                    // B đẩy
+}
+eq('hội tụ: 3 vòng push/pull → 2 máy + Drive cùng trạng thái', [
+  devAState2.mistakes.q1.fixed, devBState2.mistakes.q1.fixed, cloudDoc.data.mistakes.q1.fixed
+], [true, true, true]);
+eq('hội tụ: số lần sai cộng dồn đúng và không tăng thêm', [
+  devAState2.mistakes.q1.count, devBState2.mistakes.q1.count, cloudDoc.data.mistakes.q1.count
+], [3, 3, 3]);
+
 /* ═══════════ 7. bất biến ngân hàng câu hỏi ═══════════ */
 global.window = {};
 require(path.join(ROOT, 'assets', 'bank.js'));

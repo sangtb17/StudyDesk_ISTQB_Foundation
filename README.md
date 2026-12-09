@@ -78,6 +78,8 @@ Web vẫn chạy offline như cũ. Khi cần học trên cả điện thoại v�
   lượt thi gộp theo `id` · số lần sai / số câu đã làm / phút học / độ phủ = **tổng của mọi máy** · đồng bộ lặp lại nhiều lần **không** làm số tăng ảo (idempotent) · lịch ôn (hộp/ngày) lấy bản mới nhất.
 - **Khắc phục & xoá lỗi cũng đồng bộ:** "Đánh dấu đã khắc phục" ghi mốc `fixedAt`, "Xoá lỗi" ghi tombstone `deletedAt` → máy kia theo đúng thứ tự thời gian (không bị bật lại), và câu sẽ quay lại sổ lỗi nếu bạn trả lời sai tiếp.
 - **Đẩy lên Drive ngay:** mọi thay đổi (trả lời, khắc phục, ghi nguyên nhân, cài đặt…) tự đẩy sau ~4 giây ngừng thao tác (đang làm bài: ~15 giây), nộp bài thì đẩy ngay.
+- **Đẩy / kéo chủ động:** **⬇ Kéo về máy** (chỉ tải Drive → gộp vào máy, **không** ghi lên Drive) · **⬆ Đẩy lên Drive** (kéo → gộp → ghi) · **⇅ Đồng bộ ngay** (làm cả hai) · **↑ Ghi đè Drive** (đẩy tuyệt đối, có xác nhận). Sau mỗi lần, card ghi lại *"Lần cuối: Kéo về · 3 phút trước · +13 câu khắc phục"*.
+- **Hội tụ, không "đảo trạng thái":** việc khắc phục / xoá / sai lại đều có **mốc thời gian** (`fixedAt`, `deletedAt`, `lastWrongAt`); merge phân xử **đối xứng** (`merge(a,b) = merge(b,a)`) nên 2 máy luôn về cùng một trạng thái, đồng bộ bao nhiêu lần cũng không đảo qua đảo lại. Dữ liệu cũ không có mốc thì **"đã khắc phục" thắng**.
 - **Không đồng bộ:** bài đang làm dở, giao diện sáng/tối, mục tiêu ngày (mỗi máy tự do). Đăng xuất → quay về dữ liệu khách trên máy, dữ liệu trong Drive vẫn còn.
 
 ### Cài đặt một lần (~5 phút, chủ web làm)
@@ -102,7 +104,9 @@ Trong *Dữ liệu & cài đặt → Đồng bộ Google Drive* luôn có:
 - **↑ Ghi đè Drive**: đẩy dữ liệu *máy này* lên Drive (có xác nhận) — dùng khi Drive bị lệch/hỏng.
 - **Tải JSON chẩn đoán**: gói thông tin (email, fileId, lần đồng bộ cuối, lỗi, số liệu 2 phía) để gửi khi cần hỗ trợ.
 
-Quy trình 3 bước khi thấy lệch: ① so **email** ở 2 máy (phải cùng tài khoản) → ② bấm **So sánh với Drive** xem lệch ở dòng nào / câu nào → ③ Drive thiếu thì bấm **Đồng bộ ngay** (tải & gộp), Drive sai thì **Ghi đè Drive** ở máy có dữ liệu đúng.
+Quy trình 3 bước khi thấy lệch: ① so **email** ở 2 máy (phải cùng tài khoản) → ② bấm **⇄ So sánh** xem lệch ở dòng nào / câu nào → ③ máy nào đúng thì **⬆ Đẩy lên Drive**, máy kia **⬇ Kéo về máy** (hoặc bấm **⇅ Đồng bộ ngay** ở cả hai — merge đối xứng nên sẽ hội tụ về cùng số). Drive bị hỏng hẳn thì dùng **↑ Ghi đè Drive**.
+
+> Trạng thái khắc phục/xoá lỗi được phân xử theo **mốc thời gian** nên không còn hiện tượng "máy này bấm Đồng bộ lại kéo máy kia ngược về" — mỗi lần đồng bộ chỉ **cộng thêm** dữ liệu mới.
 
 ### Giới hạn cần biết
 
@@ -168,8 +172,8 @@ dedupe theo nội dung và ghi báo cáo vào `reports/bank-qa.md`.
 ## 8. Kiểm thử
 
 ```powershell
-node tools/selftest.js     # 130 assert: ngày tháng, chấm điểm (1 & nhiều đáp án), buildExam, SRS, thống kê, migrate, bộ đếm theo thiết bị, merge + so sánh đồng bộ, bất biến bank
-node tools/domtest.js      # 119 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, câu chọn 2 đáp án, nộp bài, các view, đăng nhập + đồng bộ Drive + cộng dồn nhiều máy + so sánh/ghi đè)
+node tools/selftest.js     # 138 assert: ngày tháng, chấm điểm, buildExam, SRS, thống kê, migrate, bộ đếm theo thiết bị, merge đối xứng + hội tụ, so sánh đồng bộ, bất biến bank
+node tools/domtest.js      # 126 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, chọn 2 đáp án, nộp bài, các view, đăng nhập + kéo/đẩy + so sánh/ghi đè Drive)
 node --check assets/app.js; node --check assets/sync.js   # kiểm tra cú pháp
 ```
 
