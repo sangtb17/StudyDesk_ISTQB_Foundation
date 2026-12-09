@@ -9,12 +9,19 @@ const BANK = window.ISTQB_BANK || { questions: [], exams: [], chapterNames: {}, 
 const KEY = 'sangtb_studydesk_v2';
 const LEGACY_KEY = 'sangtb_studydesk_v1';
 const SNAP_KEYS = ['sangtb_studydesk_v2_snap0', 'sangtb_studydesk_v2_snap1', 'sangtb_studydesk_v2_snap2'];
+/* đồng bộ Google Drive: mỗi tài khoản Google có key localStorage + file Drive riêng */
+const Sync = window.StudyDeskSync || null;
+const ACCOUNT_KEY = 'sangtb_studydesk_account';
 
 let S = null;          // state
 let ALL = [];          // câu hỏi đang dùng (bank + tự thêm - ẩn)
 let QIDX = {};         // qid -> question
 let STATS = null;      // cache thống kê
 let timerId = null;    // interval của runner
+let AUTH = null;       // { sub, email, name, picture } — tài khoản Google đang dùng
+let SYNCING = false;   // đang đồng bộ (chống chạy song song)
+let syncTimer = null;  // debounce đẩy dữ liệu lên Drive
+let syncInfo = { at: '', fileId: '', error: '' };
 const $ = (id) => document.getElementById(id);
 
 /* ══════════════════ STATE & LƯU TRỮ ══════════════════ */
@@ -52,7 +59,7 @@ function loadState() {
   let st = null;
   let migrated = false;
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(stateKey());
     if (raw) st = JSON.parse(raw);
   } catch (e) { /* hỏng → thử legacy */ }
 
@@ -81,13 +88,14 @@ function save() {
 function saveNow() {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
   try {
-    localStorage.setItem(KEY, JSON.stringify(S));
+    localStorage.setItem(stateKey(), JSON.stringify(S));
   } catch (e) {
     toast('Không lưu được dữ liệu: bộ nhớ trình duyệt đầy. Hãy xuất bản sao lưu!');
   }
 }
 
 function rotateSnapshot(force) {
+  const SNAP_KEYS = snapKeys();
   const today = Core.today();
   if (!force && S.meta.lastSnap === today) return;
   try {
@@ -100,6 +108,223 @@ function rotateSnapshot(force) {
     S.meta.lastSnap = today;
     saveNow();
   } catch (e) { /* hết chỗ thì bỏ qua */ }
+}
+
+/* ══════════════════ TÀI KHOẢN GOOGLE & ĐỒNG BỘ DRIVE ══════════════════ */
+function accountSub() { return (AUTH && AUTH.sub) ? String(AUTH.sub) : ''; }
+
+/* mỗi tài khoản Google → một key localStorage riêng (nhiều người dùng chung máy vẫn tách dữ liệu) */
+function stateKey() { const sub = accountSub(); return sub ? KEY + ':' + sub : KEY; }
+function snapKeys() {
+  const sub = accountSub();
+  return SNAP_KEYS.map((k) => (sub ? k + ':' + sub : k));
+}
+
+function persistAccount(u) {
+  try {
+    if (u) localStorage.setItem(ACCOUNT_KEY, JSON.stringify(u));
+    else localStorage.removeItem(ACCOUNT_KEY);
+  } catch (e) { /* ignore */ }
+}
+
+function restoreAccount() {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_KEY);
+    if (!raw) return null;
+    const u = JSON.parse(raw);
+    if (u && u.sub) { AUTH = u; return u; }
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function syncErrorText(e) {
+  const msg = (e && e.message) ? e.message : String(e || 'lỗi không rõ');
+  /* lỗi cấu hình (chưa bật Drive API, thiếu scope…) → hiện nguyên văn để dễ sửa */
+  if (/Drive API|invalid_scope|access_denied|Không tải được|từ chối/i.test(msg)) return msg;
+  if (/Google|interaction_required|popup|token/i.test(msg)) {
+    return 'Phiên Google đã hết — bấm "Đồng bộ ngay" để kết nối lại';
+  }
+  return msg;
+}
+
+function renderAuth() {
+  const slot = $('authSlot');
+  if (!slot) return;
+  if (AUTH) {
+    const av = AUTH.picture
+      ? '<img src="' + esc(AUTH.picture) + '" alt="" referrerpolicy="no-referrer">'
+      : '<span class="authavatar">' + esc(String(AUTH.name || AUTH.email || 'G').slice(0, 1).toUpperCase()) + '</span>';
+    slot.innerHTML =
+      '<span class="authchip" title="' + esc(AUTH.email || '') + '">' + av +
+        '<span class="authemail">' + esc(AUTH.email || AUTH.name || 'Google') + '</span></span>' +
+      '<button class="secondary sm" data-act="sync-now">' + (SYNCING ? 'Đang đồng bộ…' : '⟳ Đồng bộ') + '</button>' +
+      '<button class="ghost sm" data-act="google-signout">Đăng xuất</button>';
+  } else {
+    slot.innerHTML = '<button class="secondary" data-act="google-signin">Đăng nhập Google</button>';
+  }
+}
+
+function renderSyncPanel() {
+  const panel = $('syncPanel');
+  if (!panel) return;
+  if (document.activeElement && document.activeElement.id === 'setClientId') return; // đang nhập → không vẽ lại
+  const cid = Sync ? Sync.clientId() : '';
+  const stats = (AUTH && Sync) ? Sync.docStats(Sync.buildDoc(S, accountSub())) : null;
+  const last = syncInfo.at ? new Date(syncInfo.at).toLocaleString('vi-VN') : '';
+
+  let html = '';
+  if (!Sync) {
+    html += '<div class="notice red">Không nạp được <code>assets/sync.js</code> — kiểm tra thư mục <code>assets/</code>.</div>';
+  } else if (!AUTH) {
+    html += '<div class="notice blue">Chưa đăng nhập. Bấm “Đăng nhập Google” để tiến độ tự đồng bộ giữa điện thoại và máy tính.</div>';
+  }
+  if (Sync && !cid) {
+    html += '<div class="field" style="margin-top:12px"><label>Google OAuth Client ID (chỉ cần nhập 1 lần)</label>' +
+      '<input id="setClientId" placeholder="xxxxxxxx.apps.googleusercontent.com" autocomplete="off"></div>';
+  }
+  html += '<div class="actions" style="margin-top:12px">';
+  if (AUTH) {
+    html += '<button data-act="sync-now">⟳ Đồng bộ ngay</button>' +
+      '<button class="secondary sm" data-act="google-signout">Đăng xuất</button>';
+  } else if (Sync) {
+    html += '<button data-act="google-signin">Đăng nhập bằng Google</button>';
+  }
+  if (Sync && !cid) html += '<button class="secondary sm" data-act="sync-save-clientid">Lưu Client ID</button>';
+  html += '</div>';
+
+  html += '<div class="syncline">' + (AUTH
+    ? 'Đang đồng bộ: <b>' + esc(AUTH.email || AUTH.name || 'Google') + '</b>' +
+      (last ? ' · lần cuối ' + esc(last) : ' · chưa đồng bộ') +
+      (stats ? ' · ' + stats.attempts + ' lượt thi · ' + stats.questions + ' câu đã làm' : '')
+    : 'Dữ liệu được lưu trong thư mục ẩn của app trong Drive của chính bạn — mỗi tài khoản Google một bộ dữ liệu riêng.') + '</div>';
+
+  if (SYNCING) html += '<div class="syncline">Đang đồng bộ…</div>';
+  if (syncInfo.error) html += '<div class="notice red" style="margin-top:10px">' + esc(syncInfo.error) + '</div>';
+  panel.innerHTML = html;
+
+  const pill = $('syncPill');
+  if (pill) {
+    pill.textContent = AUTH ? 'Đã kết nối' : 'Chưa đăng nhập';
+    pill.className = 'pill ' + (AUTH ? 'green' : 'muted');
+  }
+}
+
+function applyCloudDoc(doc) {
+  if (!Sync || !doc || !doc.data) return false;
+  const before = Sync.fingerprint(Sync.buildDoc(S, ''));
+  Sync.applyData(S, doc.data);
+  const changed = before !== Sync.fingerprint(Sync.buildDoc(S, ''));
+  rebuildAll();
+  if (changed) { saveNow(); rotateSnapshot(true); }
+  return changed;
+}
+
+function queueSync(delay) {
+  if (!Sync || !AUTH) return;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => { syncTimer = null; syncNow({ silent: true }); }, typeof delay === 'number' ? delay : 4000);
+}
+
+/* pull → merge → push (một vòng đồng bộ) */
+function syncNow(opts) {
+  opts = opts || {};
+  if (!Sync || !AUTH) {
+    if (!opts.silent) toast(!Sync ? 'Chưa nạp assets/sync.js' : 'Hãy đăng nhập Google trước');
+    return Promise.resolve(false);
+  }
+  if (SYNCING) return Promise.resolve(false);
+  if (typeof navigator !== 'undefined' && navigator && navigator.onLine === false) {
+    if (!opts.silent) toast('Đang offline — sẽ đồng bộ khi có mạng');
+    return Promise.resolve(false);
+  }
+
+  SYNCING = true;
+  syncInfo.error = '';
+  renderAuth();
+  renderSyncPanel();
+
+  return Sync.sync(Sync.buildDoc(S, accountSub()), { force: !!opts.force })
+    .then((res) => {
+      const changed = applyCloudDoc(res.doc);
+      syncInfo = { at: new Date().toISOString(), fileId: res.fileId || '', error: '' };
+      if (changed) {
+        if (CUR === 'exam' && S.session) renderBadges(); else refresh();
+      }
+      if (!opts.silent) toast(res.pushed ? 'Đã đẩy tiến độ lên Google Drive' : 'Đã tải tiến độ mới nhất từ Drive');
+      return true;
+    })
+    .catch((e) => {
+      syncInfo.error = syncErrorText(e);
+      if (!opts.silent) toast(syncInfo.error);
+      return false;
+    })
+    .then((val) => {
+      SYNCING = false;
+      renderAuth();
+      renderSyncPanel();
+      return val;
+    });
+}
+
+function saveClientId() {
+  if (!Sync) { toast('Chưa nạp assets/sync.js'); return; }
+  const el = $('setClientId');
+  const val = el ? String(el.value || '').trim() : '';
+  if (!val) { toast('Hãy dán OAuth Client ID từ Google Cloud Console'); return; }
+  Sync.setClientId(val);
+  renderSyncPanel();
+  toast('Đã lưu Client ID — bấm "Đăng nhập bằng Google"');
+}
+
+function signInGoogle() {
+  if (!Sync) { toast('Chưa nạp assets/sync.js'); return; }
+  if (!Sync.clientId()) {
+    toast('Chưa có Google Client ID — dán vào ô bên dưới rồi lưu');
+    go('settings');
+    return;
+  }
+  toast('Đang mở cửa sổ đăng nhập Google…');
+  Sync.signIn()
+    .then((u) => switchAccount(u))
+    .catch((e) => toast(syncErrorText(e)));
+}
+
+/* đổi sang dữ liệu của tài khoản vừa đăng nhập rồi đồng bộ */
+function switchAccount(u) {
+  if (!u || !u.sub) { toast('Không lấy được thông tin tài khoản Google'); return; }
+  const prevSub = accountSub();
+  /* dữ liệu khách (chưa đăng nhập) được gộp vào tài khoản này — không mất bài nào */
+  const guestDoc = (!prevSub && S && Sync) ? Sync.buildDoc(S, 'guest') : null;
+  if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+  saveNow();
+  AUTH = u;
+  persistAccount(u);
+  S = loadState();
+  if (guestDoc) applyCloudDoc(Sync.mergeDocs(Sync.buildDoc(S, accountSub()), guestDoc));
+  applyTheme();
+  rebuildAll();
+  renderAuth();
+  renderSyncPanel();
+  go(CUR);
+  toast('Đã đăng nhập: ' + (u.email || u.name || 'Google'));
+  syncNow({ silent: true });
+}
+
+function signOutGoogle() {
+  if (!confirm('Đăng xuất tài khoản Google?\nDữ liệu vẫn giữ trên máy này và trong Drive của bạn.')) return;
+  if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+  saveNow();                       // ghi vào key của tài khoản đang dùng
+  if (Sync) Sync.signOut();
+  AUTH = null;
+  persistAccount(null);
+  syncInfo = { at: '', fileId: '', error: '' };
+  S = loadState();
+  applyTheme();
+  rebuildAll();
+  renderAuth();
+  renderSyncPanel();
+  go(CUR);
+  toast('Đã đăng xuất — đang dùng dữ liệu khách trên máy này');
 }
 
 /* ══════════════════ QUẦN THỂ CÂU HỎI ══════════════════ */
@@ -936,6 +1161,7 @@ function submitExam(auto) {
   S.ui.resultFilter = 'all';
   saveNow();
   rotateSnapshot(true);
+  queueSync(1500);
   renderExam();
   renderResumeBanner();
   renderBadges();
@@ -1296,6 +1522,8 @@ function viewAttempt(id) {
 
 /* ══════════════════ CÀI ĐẶT ══════════════════ */
 function renderSettings() {
+  const SNAP_KEYS = snapKeys();
+  renderSyncPanel();
   const s = S.settings;
   if (document.activeElement !== $('setPassMark')) $('setPassMark').value = s.passMark;
   if (document.activeElement !== $('setDailyGoal')) $('setDailyGoal').value = s.dailyGoal;
@@ -1403,8 +1631,9 @@ function resetProgress() {
 }
 
 function resetAll() {
+  const SNAP_KEYS = snapKeys();
   if (!confirm('XOÁ TẤT CẢ: câu hỏi tự thêm, tiến độ, lịch sử, cài đặt, snapshot?\nKhông thể hoàn tác.')) return;
-  localStorage.removeItem(KEY);
+  localStorage.removeItem(stateKey());
   SNAP_KEYS.forEach((k) => localStorage.removeItem(k));
   S = defaults();
   applyTheme();
@@ -1465,6 +1694,7 @@ function saveSettings() {
 }
 
 function restoreSnapshot() {
+  const SNAP_KEYS = snapKeys();
   const raw = localStorage.getItem(SNAP_KEYS[0]);
   if (!raw) { toast('Chưa có snapshot nào để khôi phục'); return; }
   if (!confirm('Khôi phục snapshot gần nhất? Dữ liệu hiện tại sẽ bị thay thế.')) return;
@@ -1621,6 +1851,12 @@ function handleAction(act, el) {
       break;
     case 'restore-snapshot': restoreSnapshot(); break;
 
+    /* ── đồng bộ Google Drive ── */
+    case 'google-signin': signInGoogle(); break;
+    case 'google-signout': signOutGoogle(); break;
+    case 'sync-now': syncNow({ force: true }); break;
+    case 'sync-save-clientid': saveClientId(); break;
+
     case 'clear-attempts':
       if (confirm('Xoá toàn bộ lịch sử làm bài? Tiến độ từng câu vẫn được giữ.')) {
         S.attempts = [];
@@ -1723,7 +1959,10 @@ function bindEvents() {
   });
 
   window.addEventListener('beforeunload', saveNow);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { saveNow(); queueSync(0); }
+    else if (AUTH) syncNow({ silent: true });
+  });
 }
 
 /* ══════════════════ KHỞI TẠO ══════════════════ */
@@ -1734,11 +1973,15 @@ function init() {
       'Hãy kiểm tra thư mục <code>assets/</code> nằm cạnh file HTML.</div>';
     return;
   }
+  restoreAccount();
   S = loadState();
   applyTheme();
   rebuildAll();
   bindEvents();
   go(CUR);
+  renderAuth();
+  renderSyncPanel();
+  if (AUTH) setTimeout(() => { syncNow({ silent: true }); }, 1500);
 
   rotateSnapshot(false);
   setInterval(() => rotateSnapshot(false), 30 * 60 * 1000);
@@ -1779,6 +2022,11 @@ window.StudyDesk = {
     getCur: () => CUR,
     getState: () => S,
     setState: (n) => { S = n; rebuildAll(); },
-    reloadState: () => { S = loadState(); rebuildAll(); }
+    reloadState: () => { S = loadState(); rebuildAll(); },
+    applyCloudDoc: applyCloudDoc,
+    syncNow: syncNow,
+    saveClientId: saveClientId,
+    stateKey: stateKey,
+    getAuth: () => AUTH
   }
 };

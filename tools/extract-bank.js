@@ -22,7 +22,7 @@ const BANK_FILE = path.join(ASSET_DIR, 'bank.js');
 const INDEX_FILE = path.join(ROOT, 'index.html');
 const REPORT_FILE = path.join(ROOT, 'reports', 'bank-qa.md');
 /* asset được gắn ?v=<hash> trong index.html để trình duyệt không dùng bản cache sau mỗi lần sinh lại */
-const VERSIONED_ASSETS = ['assets/styles.css', 'assets/core.js', 'assets/bank.js', 'assets/app.js'];
+const VERSIONED_ASSETS = ['assets/styles.css', 'assets/core.js', 'assets/sync.js', 'assets/bank.js', 'assets/app.js'];
 
 /* ─────────────── marker trong file export ─────────────── */
 // đáp án đúng: các format dùng ngoặc vuông [..] (.doc) hoặc ngoặc tròn (..) (.docx) + 3 kiểu chữ khác nhau

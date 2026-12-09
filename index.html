@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sang TB StudyDesk · ISTQB CTFL</title>
 <meta name="description" content="Web luyện đề và theo dõi tiến độ ISTQB CTFL v4.0 — tự động lưu tiến độ.">
-<link rel="stylesheet" href="assets/styles.css?v=5e3f15e9">
+<link rel="stylesheet" href="assets/styles.css?v=b3bb2483">
 </head>
 <body>
 <div class="app">
@@ -40,6 +40,7 @@
         <div class="subtitle" id="pageSub">Theo dõi hành trình chinh phục ISTQB Foundation.</div>
       </div>
       <div class="top-actions">
+        <div id="authSlot" class="authslot"></div>
         <button class="secondary" data-act="export">↓ Sao lưu</button>
         <button data-act="quick-practice">Bắt đầu luyện ↗</button>
       </div>
@@ -192,6 +193,14 @@
 
     <!-- ══════════ DỮ LIỆU & CÀI ĐẶT ══════════ -->
     <section class="view" id="view-settings">
+      <div class="card" style="margin-bottom:14px">
+        <div class="card-head">
+          <h2>Đồng bộ Google Drive</h2>
+          <span class="pill" id="syncPill">—</span>
+        </div>
+        <p class="subtitle">Đăng nhập tài khoản Google để tiến độ tự đồng bộ giữa điện thoại và máy tính. Mỗi tài khoản Google có dữ liệu riêng, lưu trong thư mục ẩn của app trong Drive của chính bạn (không ai khác đọc được).</p>
+        <div id="syncPanel"></div>
+      </div>
       <div class="grid two">
         <div class="card">
           <h2 style="margin-top:0">Cài đặt học tập</h2>
@@ -256,6 +265,7 @@
 
 <script src="assets/core.js?v=9e3c346c"></script>
 <script src="assets/bank.js?v=766d72e1"></script>
-<script src="assets/app.js?v=c6d15182"></script>
+<script src="assets/sync.js?v=797740ce"></script>
+<script src="assets/app.js?v=791d69e8"></script>
 </body>
 </html>

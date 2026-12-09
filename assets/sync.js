@@ -1,0 +1,460 @@
+/* ============================================================
+   sync.js — đồng bộ tiến độ qua Google Drive (appDataFolder)
+   Phần 1: logic thuần (buildDoc / mergeDocs / applyData / fingerprint)
+           → chạy được trong Node để kiểm thử
+   Phần 2: Google Identity Services (token model) + Drive REST v3
+           → chỉ gọi khi người dùng bấm đăng nhập (không tải gì lúc mở web)
+   Không dùng thư viện ngoài.
+   ============================================================ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (typeof root !== 'undefined' && root) root.StudyDeskSync = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  /* OAuth Client ID (loại "Web application") — có thể dán trong web, không cần sửa code */
+  const DEFAULT_CLIENT_ID = '771131044160-7mkjrq75oele40qflmpvc3a7f2v5kf7n.apps.googleusercontent.com';
+  const CLIENT_ID_KEY = 'sangtb_studydesk_clientid';
+  const TOKEN_KEY = 'sangtb_studydesk_token';
+  const FILE_NAME = 'istqb-studydesk-v2.json';
+  const SCOPE = 'openid email profile https://www.googleapis.com/auth/drive.appdata';
+  const FIELDS = ['progress', 'attempts', 'mistakes', 'daily', 'custom', 'hidden'];
+  const MAX_ATTEMPTS = 500;
+
+  /* ───────────────── tiện ích ───────────────── */
+  function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
+  function str(v) { return v == null ? '' : String(v); }
+  function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function maxIso(a, b) { const x = str(a); const y = str(b); return x > y ? x : y; }
+
+  function pickData(state) {
+    const s = state || {};
+    const out = {};
+    FIELDS.forEach((k) => {
+      const v = s[k];
+      if (k === 'attempts' || k === 'custom' || k === 'hidden') out[k] = Array.isArray(v) ? v : [];
+      else out[k] = isObj(v) ? v : {};
+    });
+    return out;
+  }
+
+  function buildDoc(state, dev) {
+    return {
+      app: 'studydesk-istqb',
+      v: 2,
+      at: new Date().toISOString(),
+      dev: str(dev),
+      bankVersion: num(state && state.bankVersion),
+      data: pickData(state)
+    };
+  }
+
+  /* ── merge: không làm mất dữ liệu của bất kỳ máy nào ── */
+  function normProgress(p) {
+    return {
+      seen: num(p && p.seen),
+      correct: num(p && p.correct),
+      box: num(p && p.box),
+      due: str(p && p.due),
+      lastSeen: str(p && p.lastSeen)
+    };
+  }
+
+  function mergeProgress(a, b) {
+    const out = {};
+    const add = (src) => {
+      if (!isObj(src)) return;
+      Object.keys(src).forEach((qid) => {
+        const p = normProgress(src[qid]);
+        const q = out[qid];
+        if (!q) { out[qid] = p; return; }
+        /* counters lấy max (không cộng dồn), lịch ôn lấy bản mới hơn */
+        const newer = p.lastSeen > q.lastSeen ? p : q;
+        out[qid] = {
+          seen: Math.max(q.seen, p.seen),
+          correct: Math.max(q.correct, p.correct),
+          box: newer.box,
+          due: newer.due,
+          lastSeen: newer.lastSeen
+        };
+      });
+    };
+    add(a); add(b);
+    return out;
+  }
+
+  function mergeDaily(a, b) {
+    const out = {};
+    const add = (src) => {
+      if (!isObj(src)) return;
+      Object.keys(src).forEach((d) => {
+        const x = src[d] || {};
+        const c = out[d] || { answered: 0, correct: 0, minutes: 0 };
+        out[d] = {
+          answered: Math.max(num(c.answered), num(x.answered)),
+          correct: Math.max(num(c.correct), num(x.correct)),
+          minutes: Math.max(num(c.minutes), num(x.minutes))
+        };
+      });
+    };
+    add(a); add(b);
+    return out;
+  }
+
+  function normMistake(m) {
+    return {
+      count: num(m && m.count),
+      reason: str(m && m.reason),
+      fixed: !!(m && m.fixed),
+      lastWrong: str(m && m.lastWrong)
+    };
+  }
+
+  function mergeMistakes(a, b) {
+    const out = {};
+    const add = (src) => {
+      if (!isObj(src)) return;
+      Object.keys(src).forEach((qid) => {
+        const m = normMistake(src[qid]);
+        const c = out[qid];
+        if (!c) { out[qid] = m; return; }
+        const newer = m.lastWrong > c.lastWrong ? m : c;
+        const older = newer === m ? c : m;
+        out[qid] = {
+          count: Math.max(c.count, m.count),
+          reason: newer.reason || older.reason,
+          fixed: newer.fixed,
+          lastWrong: maxIso(newer.lastWrong, older.lastWrong)
+        };
+      });
+    };
+    add(a); add(b);
+    return out;
+  }
+
+  function mergeAttempts(a, b) {
+    const seen = {};
+    const out = [];
+    const push = (list) => {
+      (Array.isArray(list) ? list : []).forEach((at) => {
+        if (!isObj(at)) return;
+        const id = str(at.id) || (str(at.date) + '|' + num(at.total) + '|' + num(at.correct) + '|' + str(at.label));
+        if (seen[id]) return;
+        seen[id] = true;
+        out.push(at);
+      });
+    };
+    push(a); push(b);
+    out.sort((x, y) => {
+      const kx = str(x.at || x.date);
+      const ky = str(y.at || y.date);
+      if (kx < ky) return -1;
+      if (kx > ky) return 1;
+      return 0;
+    });
+    return out.slice(-MAX_ATTEMPTS);
+  }
+
+  function mergeById(a, b) {
+    const seen = {};
+    const out = [];
+    const push = (list) => (Array.isArray(list) ? list : []).forEach((q) => {
+      if (!isObj(q)) return;
+      const id = str(q.id);
+      if (!id || seen[id]) return;
+      seen[id] = true;
+      out.push(q);
+    });
+    push(a); push(b);
+    return out;
+  }
+
+  function mergeList(a, b) {
+    const seen = {};
+    const out = [];
+    [a, b].forEach((list) => (Array.isArray(list) ? list : []).forEach((v) => {
+      const id = str(v);
+      if (!id || seen[id]) return;
+      seen[id] = true;
+      out.push(id);
+    }));
+    return out;
+  }
+
+  function mergeDocs(local, remote) {
+    const a = (local && local.data) || {};
+    const b = (remote && remote.data) || {};
+    return {
+      app: 'studydesk-istqb',
+      v: 2,
+      at: maxIso(local && local.at, remote && remote.at),
+      dev: str((local && local.dev) || (remote && remote.dev)),
+      bankVersion: Math.max(num(local && local.bankVersion), num(remote && remote.bankVersion)),
+      data: {
+        progress: mergeProgress(a.progress, b.progress),
+        attempts: mergeAttempts(a.attempts, b.attempts),
+        mistakes: mergeMistakes(a.mistakes, b.mistakes),
+        daily: mergeDaily(a.daily, b.daily),
+        custom: mergeById(a.custom, b.custom),
+        hidden: mergeList(a.hidden, b.hidden)
+      }
+    };
+  }
+
+  function applyData(state, data) {
+    if (!state || !isObj(data)) return state;
+    FIELDS.forEach((k) => {
+      if (!(k in data)) return;
+      if (k === 'attempts' || k === 'custom' || k === 'hidden') state[k] = (Array.isArray(data[k]) ? data[k] : []).slice();
+      else state[k] = Object.assign({}, data[k] || {});
+    });
+    return state;
+  }
+
+  /* vân tay dữ liệu: chỉ đẩy lên Drive khi thật sự có thay đổi */
+  function fingerprint(doc) {
+    const text = JSON.stringify((doc && doc.data) || {});
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = (h * 0x01000193) >>> 0;
+    }
+    return ('00000000' + h.toString(16)).slice(-8) + ':' + text.length;
+  }
+
+  function docStats(doc) {
+    const d = (doc && doc.data) || {};
+    return {
+      attempts: (d.attempts || []).length,
+      questions: Object.keys(d.progress || {}).length,
+      days: Object.keys(d.daily || {}).length,
+      custom: (d.custom || []).length,
+      at: str(doc && doc.at)
+    };
+  }
+
+  /* ═════════════ Google Drive (chỉ chạy trong trình duyệt) ═════════════ */
+  let tokenCache = null;
+  let gisLoader = null;
+
+  function session() {
+    try { return (typeof sessionStorage !== 'undefined' && sessionStorage) || null; } catch (e) { return null; }
+  }
+
+  function clientId() {
+    let saved = '';
+    try { saved = localStorage.getItem(CLIENT_ID_KEY) || ''; } catch (e) { saved = ''; }
+    return saved || DEFAULT_CLIENT_ID;
+  }
+
+  function setClientId(id) {
+    try { localStorage.setItem(CLIENT_ID_KEY, str(id).trim()); } catch (e) { /* ignore */ }
+  }
+
+  function readToken() {
+    if (tokenCache) return tokenCache;
+    const st = session();
+    if (!st) return null;
+    try {
+      const raw = st.getItem(TOKEN_KEY);
+      if (!raw) return null;
+      const t = JSON.parse(raw);
+      if (!t || !t.access_token) return null;
+      tokenCache = t;
+      return t;
+    } catch (e) { return null; }
+  }
+
+  function saveToken(t) {
+    tokenCache = t;
+    const st = session();
+    try { if (st) st.setItem(TOKEN_KEY, JSON.stringify(t)); } catch (e) { /* ignore */ }
+  }
+
+  function clearToken() {
+    tokenCache = null;
+    const st = session();
+    try { if (st) st.removeItem(TOKEN_KEY); } catch (e) { /* ignore */ }
+  }
+
+  function loadGis() {
+    if (typeof document === 'undefined') return Promise.reject(new Error('Chỉ dùng được trong trình duyệt'));
+    if (root.google && root.google.accounts && root.google.accounts.oauth2) return Promise.resolve();
+    if (gisLoader) return gisLoader;
+    gisLoader = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.async = true;
+      s.onload = () => resolve();
+      s.onerror = () => {
+        gisLoader = null;
+        reject(new Error('Không tải được thư viện đăng nhập Google — kiểm tra mạng rồi thử lại'));
+      };
+      const host = document.head || document.body;
+      if (!host) { gisLoader = null; reject(new Error('Không chèn được script Google')); return; }
+      host.appendChild(s);
+    });
+    return gisLoader;
+  }
+
+  function requestToken(opts) {
+    opts = opts || {};
+    return loadGis().then(() => new Promise((resolve, reject) => {
+      const client = root.google.accounts.oauth2.initTokenClient({
+        client_id: clientId(),
+        scope: SCOPE,
+        callback: (resp) => {
+          if (!resp || resp.error) {
+            reject(new Error('Google từ chối quyền truy cập: ' + str(resp && resp.error)));
+            return;
+          }
+          saveToken({
+            access_token: resp.access_token,
+            expires_at: Date.now() + Math.max(60, num(resp.expires_in) - 120) * 1000,
+            scope: str(resp.scope)
+          });
+          resolve(resp.access_token);
+        },
+        error_callback: (err) => {
+          reject(new Error('Google: ' + str((err && (err.type || err.message)) || 'không lấy được token')));
+        }
+      });
+      const req = {};
+      if (opts.silent) req.prompt = '';
+      client.requestAccessToken(req);
+    }));
+  }
+
+  /* opts.force = true → nếu chưa có token hợp lệ thì mở hộp thoại Google (cần cú click của người dùng);
+     mặc định chỉ xin im lặng để không làm phiền khi đồng bộ nền */
+  function getToken(opts) {
+    opts = opts || {};
+    const cached = readToken();
+    if (cached && cached.expires_at > Date.now() + 5000) return Promise.resolve(cached.access_token);
+    return requestToken({ silent: !opts.force });
+  }
+
+  function api(token, url, init) {
+    const opt = init || {};
+    opt.headers = Object.assign({ Authorization: 'Bearer ' + token }, opt.headers || {});
+    return fetch(url, opt).then((r) => {
+      if (r.ok) return r;
+      return r.text().then((body) => {
+        throw new Error('Drive API ' + r.status + ': ' + str(body).slice(0, 160));
+      });
+    });
+  }
+
+  function userInfo(token) {
+    return api(token, 'https://www.googleapis.com/oauth2/v3/userinfo')
+      .then((r) => r.json())
+      .then((u) => ({ sub: str(u.sub), email: str(u.email), name: str(u.name), picture: str(u.picture) }));
+  }
+
+  function findFile(token) {
+    const q = encodeURIComponent("name='" + FILE_NAME + "' and trashed=false");
+    const fields = encodeURIComponent('files(id,name,modifiedTime,size)');
+    return api(token, 'https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=10&fields=' + fields + '&q=' + q)
+      .then((r) => r.json())
+      .then((j) => ((j && j.files && j.files.length) ? j.files[0] : null));
+  }
+
+  function download(token, id) {
+    return api(token, 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?alt=media')
+      .then((r) => r.json());
+  }
+
+  function upload(token, fileId, text) {
+    if (fileId) {
+      return api(token, 'https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(fileId) +
+        '?uploadType=media&fields=id,modifiedTime', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: text
+      }).then((r) => r.json());
+    }
+    const boundary = 'studydesk' + Date.now().toString(36);
+    const meta = JSON.stringify({ name: FILE_NAME, mimeType: 'application/json', parents: ['appDataFolder'] });
+    const body =
+      '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + meta + '\r\n' +
+      '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + text + '\r\n' +
+      '--' + boundary + '--';
+    return api(token, 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime', {
+      method: 'POST',
+      headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
+      body: body
+    }).then((r) => r.json());
+  }
+
+  function signIn() {
+    return requestToken({ silent: false }).then((token) => userInfo(token));
+  }
+
+  function signOut() {
+    const t = readToken();
+    try {
+      if (t && root.google && root.google.accounts && root.google.accounts.oauth2) {
+        root.google.accounts.oauth2.revoke(t.access_token, () => { /* ignore */ });
+      }
+    } catch (e) { /* ignore */ }
+    clearToken();
+  }
+
+  /* tải file đồng bộ về → {file, doc} (doc = null nếu Drive còn trống) */
+  function pull(opts) {
+    opts = opts || {};
+    return getToken(opts).then((token) =>
+      findFile(token).then((file) => {
+        if (!file) return { file: null, doc: null };
+        return download(token, file.id).then((doc) => ({ file: file, doc: doc }));
+      })
+    );
+  }
+
+  function push(doc, fileId) {
+    return getToken().then((token) => upload(token, fileId, JSON.stringify(doc)));
+  }
+
+  /* pull → merge → push: một vòng đồng bộ hoàn chỉnh */
+  function sync(localDoc, opts) {
+    opts = opts || {};
+    return pull(opts).then((remote) => {
+      const merged = remote.doc ? mergeDocs(localDoc, remote.doc) : localDoc;
+      const sameData = remote.doc && fingerprint(remote.doc) === fingerprint(merged);
+      const fileId = (remote.file && remote.file.id) || '';
+      if (sameData) return { doc: merged, fileId: fileId, pushed: false, remote: remote.doc };
+      return push(merged, fileId).then((up) => ({
+        doc: merged,
+        fileId: str(up && up.id) || fileId,
+        pushed: true,
+        remote: remote.doc
+      }));
+    });
+  }
+
+  return {
+    DEFAULT_CLIENT_ID: DEFAULT_CLIENT_ID,
+    FILE_NAME: FILE_NAME,
+    SCOPE: SCOPE,
+    FIELDS: FIELDS,
+    /* ── logic thuần ── */
+    pickData: pickData,
+    buildDoc: buildDoc,
+    mergeDocs: mergeDocs,
+    applyData: applyData,
+    fingerprint: fingerprint,
+    docStats: docStats,
+    /* ── Google Drive ── */
+    clientId: clientId,
+    setClientId: setClientId,
+    hasToken: () => !!readToken(),
+    loadGis: loadGis,
+    requestToken: requestToken,
+    signIn: signIn,
+    signOut: signOut,
+    pull: pull,
+    push: push,
+    sync: sync
+  };
+});

@@ -152,11 +152,12 @@ let bootError = null;
 try {
   load('core.js');
   load('bank.js');
+  load('sync.js');
   load('app.js');
 } catch (e) {
   bootError = e;
 }
-ok('nạp 3 file script không lỗi', !bootError, bootError && bootError.message);
+ok('nạp 4 file script không lỗi', !bootError, bootError && bootError.message);
 if (bootError) {
   console.log('✖ boot error:', bootError && bootError.stack);
   process.exit(1);
@@ -302,6 +303,9 @@ ok('Render heatmap', (elements.get('heatmap').innerHTML || '').length > 50);
 ok('Render bảng lịch sử', (elements.get('attemptTable').innerHTML || '').indexOf('<table') > 0);
 step('go(settings)', () => T.go('settings'));
 ok('Cài đặt hiện thông tin ngân hàng', /câu khả dụng/.test(elements.get('bankInfo').textContent || ''));
+ok('Panel đồng bộ có nút đăng nhập Google', /google-signin/.test(elements.get('syncPanel').innerHTML || ''),
+  elements.get('syncPanel').innerHTML && elements.get('syncPanel').innerHTML.slice(0, 80));
+ok('Header hiện nút đăng nhập khi chưa có tài khoản', /google-signin/.test(elements.get('authSlot').innerHTML || ''));
 step('go(dashboard)', () => T.go('dashboard'));
 ok('Tổng quan có biểu đồ hoặc empty', (elements.get('dashChart').innerHTML || '').length > 20);
 
@@ -325,6 +329,35 @@ const stats = sandbox.StudyDesk.stats;
 ok('Stats đếm 2 lượt', !!stats && stats.attempts === 2, stats && stats.attempts);
 ok('Readiness trong 0..100', !!stats && stats.readiness >= 0 && stats.readiness <= 100, stats && stats.readiness);
 ok('Có ghi nhận câu đã làm', !!stats && stats.answered >= 1, stats && stats.answered);
+
+/* ═══ ĐỒNG BỘ GOOGLE DRIVE: merge dữ liệu tải về (không cần mạng) ═══ */
+const S2 = sandbox.StudyDeskSync;
+ok('sync.js nạp được cùng app', !!S2 && typeof S2.mergeDocs === 'function');
+ok('Chưa đăng nhập → stateKey là key khách', T.stateKey() === 'sangtb_studydesk_v2', T.stateKey());
+step('applyCloudDoc(merge local + remote)', () => {
+  const local = S2.buildDoc(T.getState(), 'may-nay');
+  const remote = S2.buildDoc({
+    progress: { rq1: { seen: 2, correct: 2, box: 1, due: '2030-01-01', lastSeen: '2026-02-02' } },
+    attempts: [{ id: 'remote-a1', at: '2026-02-02T08:00:00.000Z', date: '2026-02-02', percent: 90, total: 10, correct: 9 }],
+    mistakes: { rq1: { count: 1, reason: 'lỗi trên điện thoại', fixed: false, lastWrong: '2026-02-02' } },
+    daily: { '2026-02-02': { answered: 10, correct: 9, minutes: 11 } },
+    custom: [], hidden: []
+  }, 'may-kia');
+  T.applyCloudDoc(S2.mergeDocs(local, remote));
+});
+ok('Đồng bộ: nhận tiến độ câu từ Drive', !!(T.getState().progress.rq1));
+ok('Đồng bộ: nhận lượt thi từ Drive', T.getState().attempts.some((a) => a.id === 'remote-a1'));
+ok('Đồng bộ: nhận ghi chú lỗi từ Drive', (T.getState().mistakes.rq1 || {}).reason === 'lỗi trên điện thoại');
+ok('Đồng bộ: nhận ngày học từ Drive', !!(T.getState().daily['2026-02-02']));
+ok('Đồng bộ: giữ nguyên lượt thi cũ trên máy', T.getState().attempts.length >= 3, T.getState().attempts.length);
+step('syncNow() khi chưa đăng nhập', () => { T.syncNow({}); });
+ok('Chưa đăng nhập → panel vẫn hướng dẫn đăng nhập, không gọi Drive',
+  /google-signin/.test(elements.get('syncPanel').innerHTML || ''));
+ok('Chưa đăng nhập → getAuth() rỗng', T.getAuth() === null);
+ok('Client ID Google đã cấu hình sẵn trong sync.js', /\.apps\.googleusercontent\.com$/.test(S2.clientId()), S2.clientId());
+ok('Chưa đăng nhập → chưa có token Google', S2.hasToken() === false);
+step('signOut() khi chưa có token', () => { S2.signOut(); });
+ok('signOut() an toàn khi chưa đăng nhập', S2.hasToken() === false);
 
 /* ═══ LUỒNG ĐẦY ĐỦ CHỈ BẰNG CLICK (kiểm tra mọi nút đều bấm được) ═══ */
 const attemptsBefore = T.getState().attempts.length;

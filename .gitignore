@@ -1,0 +1,8 @@
+# ⚠️ KHÔNG commit file secret của Google OAuth (repo public)
+client_secret_*.json
+*.apps.googleusercontent.com.json
+
+# hệ điều hành / editor
+.DS_Store
+Thumbs.db
+node_modules/

@@ -8,6 +8,7 @@ Chạy offline, mở bằng double-click, **không cần cài đặt, không c�
 - **34 bộ đề** (23 đề full exam + 11 đề theo chương) → làm lại đúng đề gốc
 - **61 hình minh hoạ** (biểu đồ chuyển trạng thái, bảng quyết định…) được trích ra `assets/img/`
 - **Tự động lưu** sau mỗi thao tác, kể cả bài đang làm dở
+- **Đồng bộ tuỳ chọn qua Google Drive**: đăng nhập tài khoản Google → tiến độ theo bạn từ điện thoại sang máy tính (mỗi tài khoản một bộ dữ liệu riêng)
 
 ---
 
@@ -27,6 +28,7 @@ Web_Learn/
 │  ├─ styles.css                        # design system + dark mode + responsive
 │  ├─ core.js                           # logic thuần (chấm điểm, SRS, thống kê, migrate)
 │  ├─ app.js                            # storage + toàn bộ UI
+│  ├─ sync.js                           # đồng bộ Google Drive (appDataFolder), tuỳ chọn
 │  ├─ bank.js                           # AUTO-GENERATED: 708 câu (26 câu chọn 2 đáp án) + 34 bộ đề
 │  └─ img/                              # 61 hình trích từ đề gốc
 ├─ tools/
@@ -65,7 +67,37 @@ Trong khi làm bài: thanh tiến độ, **bảng câu hỏi** (đã làm / chư
 - **Xuất / nhập JSON** toàn bộ state; **xuất CSV** lịch sử làm bài; **xuất JSON** riêng câu hỏi tự thêm.
 - Dữ liệu v1 (`sangtb_studydesk_v1`) được **tự động migrate** sang v2 khi mở lần đầu, không mất lịch sử.
 
-## 5. Theo dõi tiến độ
+## 5. Đồng bộ điện thoại ↔ máy tính (tuỳ chọn, Google Drive)
+
+Web vẫn chạy offline như cũ. Khi cần học trên cả điện thoại và máy tính: bấm **Đăng nhập Google** (góc trên phải, hoặc trong *Dữ liệu & cài đặt → Đồng bộ Google Drive*).
+
+- **Mỗi tài khoản Google một bộ dữ liệu riêng** — nhiều người dùng chung một máy/trình duyệt vẫn không giẫm dữ liệu của nhau:
+  `localStorage` đổi sang key `sangtb_studydesk_v2:<google_sub>` và dữ liệu nằm trong **một file `istqb-studydesk-v2.json` thuộc thư mục ẩn `appDataFolder`** của Drive người đó (người khác không đọc được).
+- **Tự đồng bộ:** ngay sau khi nộp bài (~1,5 s), khi ẩn tab, khi mở lại web — hoặc bấm **Đồng bộ ngay**.
+- **Gộp hai chiều, không mất dữ liệu:** lượt thi gộp theo `id`; tiến độ từng câu lấy bản có `lastSeen` mới hơn; số câu/ngày học lấy **max** (không cộng dồn); sổ lỗi gộp số lần sai + giữ ghi chú; câu tự thêm/câu ẩn gộp theo `id`. Lần đầu đăng nhập, dữ liệu đang học với tư cách khách được **gộp vào tài khoản**, không bị xoá.
+- **Không đồng bộ:** bài đang làm dở, giao diện sáng/tối, mục tiêu ngày (mỗi máy tự do). Đăng xuất → quay về dữ liệu khách trên máy, dữ liệu trong Drive vẫn còn.
+
+### Cài đặt một lần (~5 phút, chủ web làm)
+
+1. `console.cloud.google.com` → tạo project.
+2. **APIs & Services → Library** → bật **Google Drive API**.
+3. **OAuth consent screen** → loại *External* → điền tên app + email hỗ trợ → thêm scope `https://www.googleapis.com/auth/drive.appdata` (kèm `openid`, `email`, `profile`).
+4. **Credentials → Create credentials → OAuth client ID → Web application**;
+   *Authorized JavaScript origins*: `https://sangtb17.github.io` (thêm `http://localhost:8000` nếu chạy local).
+5. Copy **Client ID** → dán vào *Dữ liệu & cài đặt → Đồng bộ Google Drive → ô Client ID → **Lưu Client ID***.
+   Repo này **đã điền sẵn** Client ID của project `gen-lang-client-0655665590` trong hằng `DEFAULT_CLIENT_ID` (`assets/sync.js`),
+   nên chỉ cần bật đúng *Authorized JavaScript origins* ở bước 4.
+   > ⚠️ File `client_secret_*.json` tải từ Cloud Console **không** dùng cho web (chỉ cần `client_id`) và **không bao giờ commit** — repo đã có `.gitignore` chặn file này.
+6. Chế độ **Testing**: thêm email người dùng vào *Test users* (≤100 người). Muốn mở cho tất cả: **Publish app** (scope `drive.appdata` không nhạy cảm nên duyệt nhanh).
+
+### Giới hạn cần biết
+
+- Access token Google sống ~1 giờ, web tự xin lại **im lặng**. Nếu trình duyệt chặn (Safari chống theo dõi, **in-app browser Zalo/Facebook**) → bấm **Đồng bộ ngay** hoặc mở bằng Chrome/Safari.
+- Làm **cùng một câu trên 2 máy trong cùng ngày** → số `seen/correct` có thể lệch nhẹ (merge lấy max). Lượt thi và câu đã làm **không bị mất**.
+- Người dùng thu hồi quyền → Google xoá file app trong Drive (bản trên máy vẫn còn) → thỉnh thoảng vẫn nên **Sao lưu JSON**.
+- Chỉ lúc đồng bộ mới gọi Google; học offline vẫn bình thường.
+
+## 6. Theo dõi tiến độ
 
 - **Độ sẵn sàng thi (0–100)** = 50% điểm trung bình 5 bài gần nhất + 30% độ phủ ngân hàng + 20% tỉ lệ đạt mốc 65%.
 - **Chuỗi ngày học** liên tiếp, **vòng mục tiêu hôm nay** (mặc định 20 câu/ngày, chỉnh được).
@@ -77,7 +109,7 @@ Trong khi làm bài: thanh tiến độ, **bảng câu hỏi** (đã làm / chư
 
 Trả lời đúng/sai được tính vào tiến độ **ngay khi chọn** (không phải chờ nộp bài) — nên có thể thoát giữa bài mà không mất dữ liệu.
 
-## 6. Thêm đề mới
+## 7. Thêm đề mới
 
 ```powershell
 # 1) copy file đề vào Bo_de/ hoặc Theo_Chuong/  (.doc = HTML export, .docx = Word)
@@ -106,26 +138,26 @@ dedupe theo nội dung và ghi báo cáo vào `reports/bank-qa.md`.
 - Repo có `.nojekyll` để Pages bỏ bước build Jekyll (deploy nhanh, không phải xử lý file nặng như `.mht`, `.docx`, font).
 - Kiểm tra bản đang chạy: dòng cuối khung **Ngân hàng câu hỏi** hiện `… bộ đề. Ngân hàng tạo lúc dd/mm/yyyy hh:mm`.
 
-## 7. Kiểm thử
+## 8. Kiểm thử
 
 ```powershell
-node tools/selftest.js     # 82 assert: ngày tháng, chấm điểm (1 & nhiều đáp án), buildExam, SRS, thống kê, migrate, bất biến bank
-node tools/domtest.js      # 72 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, câu chọn 2 đáp án, nộp bài, các view…)
-node --check assets/app.js # kiểm tra cú pháp
+node tools/selftest.js     # 99 assert: ngày tháng, chấm điểm (1 & nhiều đáp án), buildExam, SRS, thống kê, migrate, merge đồng bộ, bất biến bank
+node tools/domtest.js      # 86 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, câu chọn 2 đáp án, nộp bài, các view, đồng bộ Drive)
+node --check assets/app.js; node --check assets/sync.js   # kiểm tra cú pháp
 ```
 
-## 8. Ghi chú & giới hạn
+## 9. Ghi chú & giới hạn
 
 - **Chương 6** chỉ có 21 câu (file gốc ít) — nên bổ sung đề nếu muốn luyện sâu chương này.
 - **26 câu “chọn 2 đáp án”** được nhận diện theo **số marker đáp án đúng** trên phương án trong file gốc (không dựa vào chữ “TWO”), cho chọn nhiều và chấm theo tập hợp. Danh sách + đáp án đúng in trong `reports/bank-qa.md`.
 - **6 câu có chữ “TWO/two” nhưng file gốc chỉ đánh dấu 1 đáp án** (vd: *“Which two of the additional test cases…”*, *“A student needs to score at least 50 points…”*) → giữ dạng chọn 1, ghi trong báo cáo QA để soát tay.
 - **85 câu** không có lời giải trong file gốc → web hiện “Câu này chưa có lời giải”.
 - **137 câu** chưa xác định được chương (không có “Refer N.x.x”, không khớp đề theo chương) → nhóm “Chưa rõ chương”.
-- `localStorage` gắn với trình duyệt + đường dẫn file → **không tự đồng bộ giữa các máy**. Hãy xuất JSON định kỳ.
+- `localStorage` gắn với trình duyệt + đường dẫn file → **không tự đồng bộ giữa các máy**. Muốn học trên nhiều thiết bị: dùng **Đồng bộ Google Drive** (§5), hoặc xuất JSON định kỳ.
 - Nếu mở bằng `file://` mà trình duyệt chặn localStorage (một số cấu hình), chạy qua local server:
   `npx serve .` hoặc `python -m http.server` rồi mở `http://localhost:...`.
 
-## 9. Mẹo học
+## 10. Mẹo học
 
 - Làm **đề gốc** theo đúng thứ tự đề thi thật để quen nhịp; sau đó dùng **thi thử chuẩn** để đo độ sẵn sàng.
 - Mỗi ngày một vòng: **Ôn câu đến hạn → Luyện câu sai → 1 đề thi thử**.

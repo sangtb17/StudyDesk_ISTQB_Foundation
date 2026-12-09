@@ -181,6 +181,70 @@ eq('migrate: reviews → progress.box', mig.progress.x1.box, 1);
 eq('migrate: daily tổng hợp', mig.daily['2026-01-05'], { answered: 10, correct: 7, minutes: 8 });
 eq('migrate: null an toàn', Core.migrateV1(null).version, 2);
 
+/* ═══════════ 6b. đồng bộ Google Drive (assets/sync.js) ═══════════ */
+const Sync = require(path.join(ROOT, 'assets', 'sync.js'));
+
+const stateA = {
+  bankVersion: 2,
+  progress: { q1: { seen: 2, correct: 1, box: 1, due: '2026-03-05', lastSeen: '2026-03-01' } },
+  attempts: [
+    { id: 'a1', at: '2026-03-01T08:00:00.000Z', date: '2026-03-01', percent: 70, total: 10 },
+    { id: 'a2', at: '2026-03-02T08:00:00.000Z', date: '2026-03-02', percent: 80, total: 10 }
+  ],
+  mistakes: { q1: { count: 1, reason: 'nhầm', fixed: false, lastWrong: '2026-03-01' } },
+  daily: { '2026-03-01': { answered: 10, correct: 7, minutes: 12 } },
+  custom: [{ id: 'c1', text: 'Q' }],
+  hidden: ['q9']
+};
+const stateB = {
+  progress: { q1: { seen: 3, correct: 3, box: 2, due: '2026-03-09', lastSeen: '2026-03-04' } },
+  attempts: [
+    { id: 'a2', at: '2026-03-02T08:00:00.000Z', date: '2026-03-02', percent: 80, total: 10 },
+    { id: 'a3', at: '2026-03-04T08:00:00.000Z', date: '2026-03-04', percent: 90, total: 20 }
+  ],
+  mistakes: { q1: { count: 2, reason: '', fixed: true, lastWrong: '2026-03-04' }, q2: { count: 1, fixed: false } },
+  daily: { '2026-03-01': { answered: 6, correct: 6, minutes: 20 }, '2026-03-04': { answered: 4, correct: 4, minutes: 5 } },
+  custom: [{ id: 'c1', text: 'Q' }, { id: 'c2', text: 'Q2' }],
+  hidden: ['q9', 'q10']
+};
+const docA = Sync.buildDoc(stateA, 'may-tinh');
+const docB = Sync.buildDoc(stateB, 'dien-thoai');
+const mergedDoc = Sync.mergeDocs(docA, docB);
+
+eq('sync: 6 nhóm dữ liệu đồng bộ', Sync.FIELDS, ['progress', 'attempts', 'mistakes', 'daily', 'custom', 'hidden']);
+eq('sync: buildDoc đóng đúng 6 nhóm', Object.keys(docA.data).sort(),
+  ['attempts', 'custom', 'daily', 'hidden', 'mistakes', 'progress']);
+eq('sync: attempts union theo id, sắp theo thời gian', mergedDoc.data.attempts.map((a) => a.id), ['a1', 'a2', 'a3']);
+eq('sync: progress lấy bản mới hơn', mergedDoc.data.progress.q1,
+  { seen: 3, correct: 3, box: 2, due: '2026-03-09', lastSeen: '2026-03-04' });
+eq('sync: daily lấy max, không cộng dồn', mergedDoc.data.daily['2026-03-01'],
+  { answered: 10, correct: 7, minutes: 20 });
+eq('sync: mistakes gộp count + giữ reason + fixed mới hơn', mergedDoc.data.mistakes.q1,
+  { count: 2, reason: 'nhầm', fixed: true, lastWrong: '2026-03-04' });
+eq('sync: mistakes giữ bản riêng của mỗi máy', Object.keys(mergedDoc.data.mistakes).sort(), ['q1', 'q2']);
+eq('sync: custom union theo id', mergedDoc.data.custom.map((q) => q.id), ['c1', 'c2']);
+eq('sync: hidden union', mergedDoc.data.hidden.slice().sort(), ['q10', 'q9']);
+eq('sync: merge không sửa dữ liệu gốc', [docA.data.progress.q1.seen, stateB.progress.q1.seen], [2, 3]);
+eq('sync: mergeDocs(null, null) an toàn', Sync.mergeDocs(null, null).data.attempts, []);
+
+eq('sync: fingerprint ổn định', Sync.fingerprint(mergedDoc) === Sync.fingerprint(JSON.parse(JSON.stringify(mergedDoc))), true);
+ok('sync: fingerprint đổi khi dữ liệu đổi', Sync.fingerprint(docA) !== Sync.fingerprint(docB));
+
+const appliedState = Sync.applyData({ progress: {}, attempts: [], mistakes: {}, daily: {}, custom: [], hidden: [] }, mergedDoc.data);
+eq('sync: applyData ghi đủ 6 nhóm', [appliedState.attempts.length, Object.keys(appliedState.progress).length], [3, 1]);
+eq('sync: docStats đếm lượt thi', Sync.docStats(mergedDoc).attempts, 3);
+
+const manyA = {
+  attempts: Array.from({ length: 500 }, (_, i) => ({
+    id: 'x' + i,
+    at: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString()
+  }))
+};
+const manyB = { attempts: [{ id: 'zz', at: '2027-01-01T00:00:00.000Z' }] };
+const capped = Sync.mergeDocs({ data: manyA }, { data: manyB }).data.attempts;
+eq('sync: gộp 501 lượt → cắt còn 500', capped.length, 500);
+eq('sync: sau khi cắt vẫn giữ lượt mới nhất', capped[capped.length - 1].id, 'zz');
+
 /* ═══════════ 7. bất biến ngân hàng câu hỏi ═══════════ */
 global.window = {};
 require(path.join(ROOT, 'assets', 'bank.js'));
