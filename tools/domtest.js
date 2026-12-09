@@ -372,6 +372,48 @@ ok('Chưa đăng nhập → chưa có token Google', S2.hasToken() === false);
 step('signOut() khi chưa có token', () => { S2.signOut(); });
 ok('signOut() an toàn khi chưa đăng nhập', S2.hasToken() === false);
 
+/* ═══ BỘ ĐẾM THEO THIẾT BỊ: sai 2 lần → count = 2, ghi shard của máy này ═══ */
+const devId = T.deviceId();
+ok('deviceId ổn định trên máy', typeof devId === 'string' && devId.length > 3 && devId === T.deviceId(), devId);
+
+const singleQ = sandbox.StudyDesk.bank.questions.find((x) => !Array.isArray(x.answers) || x.answers.length < 2);
+const wrongPick = (singleQ.answer + 1) % singleQ.options.length;
+const shardQid = singleQ.id;
+const makeSession = () => ({
+  id: 's-dev', mode: 'practice', label: 'Kiểm thử thiết bị', qids: [shardQid],
+  answers: {}, flags: {}, index: 0, startedAt: 0, elapsedSec: 0, limitSec: 0, counted: {}, instant: false
+});
+delete T.getState().mistakes[shardQid];
+delete T.getState().progress[shardQid];
+T.getState().session = makeSession();
+click({ act: 'choose', i: String(wrongPick) });
+T.getState().session = makeSession();
+click({ act: 'choose', i: String(wrongPick) });
+
+const mAfter = T.getState().mistakes[shardQid];
+ok('sai 2 lần → đếm đúng 2 lần', !!mAfter && mAfter.count === 2, mAfter && mAfter.count);
+ok('sai 2 lần → shard theo thiết bị', !!mAfter && !!mAfter.by && mAfter.by[devId] === 2, mAfter && mAfter.by);
+ok('progress ghi shard thiết bị', ((T.getState().progress[shardQid].by || {})[devId] || {}).seen === 2);
+ok('daily ghi shard thiết bị', ((T.getState().daily[sandbox.StudyDesk.core.today()].by || {})[devId] || {}).answered >= 2);
+
+step('khắc phục lỗi', () => click({ act: 'toggle-fixed', qid: shardQid }));
+ok('khắc phục: có fixed + fixedAt', !!T.getState().mistakes[shardQid].fixed && !!T.getState().mistakes[shardQid].fixedAt);
+
+step('applyCloudDoc: gộp dữ liệu máy khác', () => {
+  const remote = S2.buildDoc({
+    mistakes: { [shardQid]: { count: 1, by: { devRemote: 1 }, reason: '', fixed: false, lastWrong: '2026-03-20' } },
+    progress: { [shardQid]: { seen: 1, correct: 0, box: 0, due: '2026-03-21', lastSeen: '2026-03-20', by: { devRemote: { seen: 1, correct: 0 } } } },
+    daily: {}, custom: [], hidden: []
+  }, 'devRemote');
+  T.applyCloudDoc(S2.mergeDocs(S2.buildDoc(T.getState(), devId), remote));
+});
+ok('đồng bộ: số lần sai cộng dồn từ máy khác', T.getState().mistakes[shardQid].count === 3,
+  T.getState().mistakes[shardQid].count);
+ok('đồng bộ: số câu đã làm cộng dồn từ máy khác', T.getState().progress[shardQid].seen === 3,
+  T.getState().progress[shardQid].seen);
+ok('đồng bộ: bất biến count = Σ by', T.getState().mistakes[shardQid].count ===
+  Object.keys(T.getState().mistakes[shardQid].by).reduce((s, k) => s + T.getState().mistakes[shardQid].by[k], 0));
+
 /* ═══ LUỒNG ĐẦY ĐỦ CHỈ BẰNG CLICK (kiểm tra mọi nút đều bấm được) ═══ */
 const attemptsBefore = T.getState().attempts.length;
 click({ act: 'go', view: 'exam' });
@@ -554,6 +596,8 @@ Promise.resolve()
     ok('Đăng nhập: panel chuyển sang "Đã kết nối"',
       elements.get('syncPill').textContent === 'Đã kết nối', elements.get('syncPill').textContent);
     ok('Đăng nhập: chẩn đoán báo có token', S2.diagnostics().hasToken === true);
+    click({ act: 'toggle-fixed', qid: shardQid });
+    ok('Đăng nhập: mọi thay đổi được lên lịch đẩy Drive', T.hasPendingSync() === true);
   })
   .catch((e) => { fails.push('luồng đăng nhập (async) → ' + (e && e.message)); })
   .then(summary);

@@ -50,6 +50,7 @@ function normalizeState(st) {
   out.meta = Object.assign({}, d.meta, st && st.meta);
   ['custom', 'hidden', 'attempts'].forEach((k) => { if (!Array.isArray(out[k])) out[k] = []; });
   ['progress', 'mistakes', 'daily'].forEach((k) => { if (!out[k] || typeof out[k] !== 'object') out[k] = {}; });
+  if (Core && Core.normalizeShards) Core.normalizeShards(out);   // thêm bộ đếm theo thiết bị cho dữ liệu cũ
   out.version = 2;
   out.bankVersion = BANK.version || 0;
   return out;
@@ -85,6 +86,8 @@ function save() {
   saveTimer = setTimeout(saveNow, 250);
 }
 
+let APPLYING_CLOUD = false;
+
 function saveNow() {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
   try {
@@ -92,6 +95,8 @@ function saveNow() {
   } catch (e) {
     toast('Không lưu được dữ liệu: bộ nhớ trình duyệt đầy. Hãy xuất bản sao lưu!');
   }
+  /* đã đăng nhập Google → đẩy lên Drive sau khi ngừng thao tác (đang làm bài thì chờ lâu hơn) */
+  if (AUTH && Sync && !APPLYING_CLOUD) queueSync(S.session ? 15000 : 4000);
 }
 
 function rotateSnapshot(force) {
@@ -112,6 +117,20 @@ function rotateSnapshot(force) {
 
 /* ══════════════════ TÀI KHOẢN GOOGLE & ĐỒNG BỘ DRIVE ══════════════════ */
 function accountSub() { return (AUTH && AUTH.sub) ? String(AUTH.sub) : ''; }
+
+const DEVICE_KEY = 'sangtb_studydesk_dev';
+
+/* id thiết bị (cố định trên máy này) — dùng để CỘNG DỒN chính xác giữa các máy */
+function deviceId() {
+  try {
+    let d = localStorage.getItem(DEVICE_KEY);
+    if (!d) {
+      d = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      localStorage.setItem(DEVICE_KEY, d);
+    }
+    return d;
+  } catch (e) { return 'local'; }
+}
 
 /* mỗi tài khoản Google → một key localStorage riêng (nhiều người dùng chung máy vẫn tách dữ liệu) */
 function stateKey() { const sub = accountSub(); return sub ? KEY + ':' + sub : KEY; }
@@ -195,7 +214,7 @@ function renderSyncPanel() {
   if (!panel) return;
   if (document.activeElement && document.activeElement.id === 'setClientId') return; // đang nhập → không vẽ lại
   const cid = Sync ? Sync.clientId() : '';
-  const stats = (AUTH && Sync) ? Sync.docStats(Sync.buildDoc(S, accountSub())) : null;
+  const stats = (AUTH && Sync) ? Sync.docStats(Sync.buildDoc(S, deviceId())) : null;
   const last = syncInfo.at ? new Date(syncInfo.at).toLocaleString('vi-VN') : '';
 
   let html = '';
@@ -252,10 +271,17 @@ function renderSyncPanel() {
 function applyCloudDoc(doc) {
   if (!Sync || !doc || !doc.data) return false;
   const before = Sync.fingerprint(Sync.buildDoc(S, ''));
-  Sync.applyData(S, doc.data);
-  const changed = before !== Sync.fingerprint(Sync.buildDoc(S, ''));
-  rebuildAll();
-  if (changed) { saveNow(); rotateSnapshot(true); }
+  APPLYING_CLOUD = true;
+  let changed = false;
+  try {
+    Sync.applyData(S, doc.data);
+    if (Core.normalizeShards) Core.normalizeShards(S);
+    changed = before !== Sync.fingerprint(Sync.buildDoc(S, ''));
+    rebuildAll();
+    if (changed) { saveNow(); rotateSnapshot(true); }
+  } finally {
+    APPLYING_CLOUD = false;
+  }
   return changed;
 }
 
@@ -283,7 +309,7 @@ function syncNow(opts) {
   renderAuth();
   renderSyncPanel();
 
-  return Sync.sync(Sync.buildDoc(S, accountSub()), { force: !!opts.force })
+  return Sync.sync(Sync.buildDoc(S, deviceId()), { force: !!opts.force })
     .then((res) => {
       const changed = applyCloudDoc(res.doc);
       syncInfo = { at: new Date().toISOString(), fileId: res.fileId || '', error: '' };
@@ -340,13 +366,13 @@ function switchAccount(u) {
   if (!u || !u.sub) { toast('Không lấy được thông tin tài khoản Google'); return; }
   const prevSub = accountSub();
   /* dữ liệu khách (chưa đăng nhập) được gộp vào tài khoản này — không mất bài nào */
-  const guestDoc = (!prevSub && S && Sync) ? Sync.buildDoc(S, 'guest') : null;
+  const guestDoc = (!prevSub && S && Sync) ? Sync.buildDoc(S, deviceId()) : null;
   if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
   saveNow();
   AUTH = u;
   persistAccount(u);
   S = loadState();
-  if (guestDoc) applyCloudDoc(Sync.mergeDocs(Sync.buildDoc(S, accountSub()), guestDoc));
+  if (guestDoc) applyCloudDoc(Sync.mergeDocs(Sync.buildDoc(S, deviceId()), guestDoc));
   applyTheme();
   rebuildAll();
   renderAuth();
@@ -1031,9 +1057,9 @@ function recordAnswer(q, chosen) {
   s.counted[q.id] = true;
 
   const ok = Core.isCorrect(q, chosen);
+  const dev = deviceId();
   const p = S.progress[q.id] || { seen: 0, correct: 0, box: 0, due: Core.today(), lastSeen: '' };
-  p.seen = (p.seen || 0) + 1;
-  if (ok) p.correct = (p.correct || 0) + 1;
+  Core.bumpProgress(p, dev, ok);          // đếm theo thiết bị, tổng = Σ các máy
   p.lastSeen = Core.today();
   const nb = Core.nextBox(p.box || 0, ok);
   p.box = nb.box;
@@ -1042,17 +1068,15 @@ function recordAnswer(q, chosen) {
 
   const d = Core.today();
   if (!S.daily[d]) S.daily[d] = { answered: 0, correct: 0, minutes: 0 };
-  S.daily[d].answered++;
-  if (ok) S.daily[d].correct++;
+  Core.bumpDaily(S.daily[d], dev, { answered: 1, correct: ok ? 1 : 0 });
 
   if (!ok) {
     const m = S.mistakes[q.id] || { count: 0, reason: '', fixed: false };
-    m.count = (m.count || 0) + 1;
-    m.lastWrong = d;
-    m.fixed = false;
+    Core.bumpMistake(m, dev, d);          // count = Σ by, mở lại lỗi
     S.mistakes[q.id] = m;
   } else if (S.mistakes[q.id] && (s.mode === 'due' || s.mode === 'wrong')) {
     S.mistakes[q.id].fixed = true;
+    S.mistakes[q.id].fixedAt = new Date().toISOString();
   }
   save();
 }
@@ -1168,7 +1192,7 @@ function submitExam(auto) {
   const d = Core.today();
 
   if (!S.daily[d]) S.daily[d] = { answered: 0, correct: 0, minutes: 0 };
-  S.daily[d].minutes += Math.max(1, Math.round((s.elapsedSec || 0) / 60));
+  Core.bumpDaily(S.daily[d], deviceId(), { minutes: Math.max(1, Math.round((s.elapsedSec || 0) / 60)) });
 
   const attempt = {
     id: 'a' + Date.now().toString(36),
@@ -1423,7 +1447,9 @@ function startQuick(qids, label, opts) {
 
 /* ══════════════════ SỔ LỖI SAI ══════════════════ */
 function mistakeEntries() {
-  return Object.keys(S.mistakes || {}).map((qid) => {
+  return Object.keys(S.mistakes || {})
+    .filter((qid) => !S.mistakes[qid].deleted)
+    .map((qid) => {
     const m = S.mistakes[qid];
     return { qid: qid, q: qOf(qid), count: m.count || 1, reason: m.reason || '', fixed: !!m.fixed, lastWrong: m.lastWrong || '' };
   }).sort((a, b) => String(b.lastWrong).localeCompare(String(a.lastWrong)));
@@ -1839,6 +1865,8 @@ function handleAction(act, el) {
       const m = S.mistakes[ds.qid];
       if (m) {
         m.fixed = !m.fixed;
+        m.fixedAt = new Date().toISOString();   // mốc để merge biết máy nào đổi sau
+        m.deleted = false;
         if (m.fixed) {
           const p = S.progress[ds.qid];
           if (p) { p.due = Core.addDays(Core.today(), 30); p.box = Core.BOX_INTERVALS.length - 1; }
@@ -1849,9 +1877,13 @@ function handleAction(act, el) {
     }
 
     case 'del-mistake':
-      if (confirm('Xoá câu này khỏi sổ lỗi sai?')) {
-        delete S.mistakes[ds.qid];
-        saveNow(); refresh();
+      if (confirm('Xoá câu này khỏi sổ lỗi sai?\n(câu sẽ quay lại nếu bạn trả lời sai tiếp)')) {
+        const m = S.mistakes[ds.qid];
+        if (m) {
+          m.deleted = true;                     // tombstone để máy khác cũng ẩn
+          m.deletedAt = new Date().toISOString();
+          saveNow(); refresh();
+        }
       }
       break;
 
@@ -1964,7 +1996,7 @@ function bindEvents() {
     if (t.id === 'importFile') { importStateFile(t.files && t.files[0]); t.value = ''; return; }
     if (ds.act === 'reason') {
       const m = S.mistakes[ds.qid];
-      if (m) { m.reason = t.value; saveNow(); toast('Đã lưu ghi chú'); }
+      if (m) { m.reason = t.value; m.reasonAt = new Date().toISOString(); saveNow(); toast('Đã lưu ghi chú'); }
       return;
     }
   });
@@ -2077,6 +2109,8 @@ window.StudyDesk = {
     signInGoogle: signInGoogle,
     syncErrorText: syncErrorText,
     stateKey: stateKey,
+    deviceId: deviceId,
+    hasPendingSync: () => syncTimer !== null,
     getAuth: () => AUTH
   }
 };

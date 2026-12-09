@@ -26,7 +26,7 @@ Web_Learn/
 ├─ index.html                            # app shell (mở file này)
 ├─ assets/
 │  ├─ styles.css                        # design system + dark mode + responsive
-│  ├─ core.js                           # logic thuần (chấm điểm, SRS, thống kê, migrate)
+│  ├─ core.js                           # logic thuần (chấm điểm, SRS, thống kê, migrate, bộ đếm theo thiết bị)
 │  ├─ app.js                            # storage + toàn bộ UI
 │  ├─ sync.js                           # đồng bộ Google Drive (appDataFolder), tuỳ chọn
 │  ├─ bank.js                           # AUTO-GENERATED: 708 câu (26 câu chọn 2 đáp án) + 34 bộ đề
@@ -74,7 +74,10 @@ Web vẫn chạy offline như cũ. Khi cần học trên cả điện thoại v�
 - **Mỗi tài khoản Google một bộ dữ liệu riêng** — nhiều người dùng chung một máy/trình duyệt vẫn không giẫm dữ liệu của nhau:
   `localStorage` đổi sang key `sangtb_studydesk_v2:<google_sub>` và dữ liệu nằm trong **một file `istqb-studydesk-v2.json` thuộc thư mục ẩn `appDataFolder`** của Drive người đó (người khác không đọc được).
 - **Tự đồng bộ:** ngay sau khi nộp bài (~1,5 s), khi ẩn tab, khi mở lại web — hoặc bấm **Đồng bộ ngay**.
-- **Gộp hai chiều, không mất dữ liệu:** lượt thi gộp theo `id`; tiến độ từng câu lấy bản có `lastSeen` mới hơn; số câu/ngày học lấy **max** (không cộng dồn); sổ lỗi gộp số lần sai + giữ ghi chú; câu tự thêm/câu ẩn gộp theo `id`. Lần đầu đăng nhập, dữ liệu đang học với tư cách khách được **gộp vào tài khoản**, không bị xoá.
+- **Gộp hai chiều, chính xác tuyệt đối:** mỗi bộ đếm lưu **phần đóng góp của từng thiết bị** (`by: {<id-máy>: …}`) nên số liệu **cộng dồn** chứ không "lấy số lớn hơn":
+  lượt thi gộp theo `id` · số lần sai / số câu đã làm / phút học / độ phủ = **tổng của mọi máy** · đồng bộ lặp lại nhiều lần **không** làm số tăng ảo (idempotent) · lịch ôn (hộp/ngày) lấy bản mới nhất.
+- **Khắc phục & xoá lỗi cũng đồng bộ:** "Đánh dấu đã khắc phục" ghi mốc `fixedAt`, "Xoá lỗi" ghi tombstone `deletedAt` → máy kia theo đúng thứ tự thời gian (không bị bật lại), và câu sẽ quay lại sổ lỗi nếu bạn trả lời sai tiếp.
+- **Đẩy lên Drive ngay:** mọi thay đổi (trả lời, khắc phục, ghi nguyên nhân, cài đặt…) tự đẩy sau ~4 giây ngừng thao tác (đang làm bài: ~15 giây), nộp bài thì đẩy ngay.
 - **Không đồng bộ:** bài đang làm dở, giao diện sáng/tối, mục tiêu ngày (mỗi máy tự do). Đăng xuất → quay về dữ liệu khách trên máy, dữ liệu trong Drive vẫn còn.
 
 ### Cài đặt một lần (~5 phút, chủ web làm)
@@ -93,7 +96,7 @@ Web vẫn chạy offline như cũ. Khi cần học trên cả điện thoại v�
 ### Giới hạn cần biết
 
 - Access token Google sống ~1 giờ, web tự xin lại **im lặng**. Nếu trình duyệt chặn (Safari chống theo dõi, **in-app browser Zalo/Facebook**) → bấm **Đồng bộ ngay** hoặc mở bằng Chrome/Safari.
-- Làm **cùng một câu trên 2 máy trong cùng ngày** → số `seen/correct` có thể lệch nhẹ (merge lấy max). Lượt thi và câu đã làm **không bị mất**.
+- Làm **cùng một câu trên 2 máy trong cùng ngày** → số liệu vẫn **cộng dồn đúng** (mỗi máy giữ phần của mình); chỉ *trạng thái ôn tập* (hộp/ngày đến hạn) là lấy bản mới nhất, nên có thể khác 1 bước nếu 2 máy trả lời lệch nhau trong cùng ngày.
 - Người dùng thu hồi quyền → Google xoá file app trong Drive (bản trên máy vẫn còn) → thỉnh thoảng vẫn nên **Sao lưu JSON**.
 - Chỉ lúc đồng bộ mới gọi Google; học offline vẫn bình thường.
 
@@ -154,8 +157,8 @@ dedupe theo nội dung và ghi báo cáo vào `reports/bank-qa.md`.
 ## 8. Kiểm thử
 
 ```powershell
-node tools/selftest.js     # 99 assert: ngày tháng, chấm điểm (1 & nhiều đáp án), buildExam, SRS, thống kê, migrate, merge đồng bộ, bất biến bank
-node tools/domtest.js      # 100 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, câu chọn 2 đáp án, nộp bài, các view, đăng nhập + đồng bộ Drive)
+node tools/selftest.js     # 124 assert: ngày tháng, chấm điểm (1 & nhiều đáp án), buildExam, SRS, thống kê, migrate, bộ đếm theo thiết bị, merge đồng bộ, bất biến bank
+node tools/domtest.js      # 110 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, câu chọn 2 đáp án, nộp bài, các view, đăng nhập + đồng bộ Drive + cộng dồn nhiều máy)
 node --check assets/app.js; node --check assets/sync.js   # kiểm tra cú pháp
 ```
 

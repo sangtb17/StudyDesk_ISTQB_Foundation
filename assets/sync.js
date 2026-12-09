@@ -50,15 +50,54 @@
     };
   }
 
-  /* ── merge: không làm mất dữ liệu của bất kỳ máy nào ── */
-  function normProgress(p) {
-    return {
-      seen: num(p && p.seen),
-      correct: num(p && p.correct),
-      box: num(p && p.box),
-      due: str(p && p.due),
-      lastSeen: str(p && p.lastSeen)
-    };
+  /* ── merge: CỘNG DỒN chính xác theo từng thiết bị (shard `by`) ── */
+  function progressShards(p) {
+    if (p && p.by && typeof p.by === 'object') return p.by;
+    return { legacy: { seen: num(p && p.seen), correct: num(p && p.correct) } };
+  }
+
+  function dailyShards(d) {
+    if (d && d.by && typeof d.by === 'object') return d.by;
+    return { legacy: { answered: num(d && d.answered), correct: num(d && d.correct), minutes: num(d && d.minutes) } };
+  }
+
+  function mistakeShards(m) {
+    if (m && m.by && typeof m.by === 'object') return m.by;
+    return { legacy: num(m && m.count) };
+  }
+
+  /* gộp shard: mỗi thiết bị lấy max ⇒ đồng bộ lặp lại nhiều lần không làm tăng số */
+  function mergeShardMaps(a, b, fields) {
+    const out = {};
+    [a, b].forEach((src) => {
+      if (!isObj(src)) return;
+      Object.keys(src).forEach((dev) => {
+        const row = isObj(src[dev]) ? src[dev] : {};
+        const cur = out[dev] || {};
+        fields.forEach((f) => { cur[f] = Math.max(num(cur[f]), num(row[f])); });
+        out[dev] = cur;
+      });
+    });
+    return out;
+  }
+
+  function mergeCountMap(a, b) {
+    const out = {};
+    [a, b].forEach((src) => {
+      if (!isObj(src)) return;
+      Object.keys(src).forEach((dev) => { out[dev] = Math.max(num(out[dev]), num(src[dev])); });
+    });
+    return out;
+  }
+
+  function totalsOf(by, fields) {
+    const out = {};
+    fields.forEach((f) => { out[f] = 0; });
+    Object.keys(by || {}).forEach((dev) => {
+      const row = isObj(by[dev]) ? by[dev] : {};
+      fields.forEach((f) => { out[f] += num(row[f]); });
+    });
+    return out;
   }
 
   function mergeProgress(a, b) {
@@ -66,21 +105,34 @@
     const add = (src) => {
       if (!isObj(src)) return;
       Object.keys(src).forEach((qid) => {
-        const p = normProgress(src[qid]);
-        const q = out[qid];
-        if (!q) { out[qid] = p; return; }
-        /* counters lấy max (không cộng dồn), lịch ôn lấy bản mới hơn */
-        const newer = p.lastSeen > q.lastSeen ? p : q;
-        out[qid] = {
-          seen: Math.max(q.seen, p.seen),
-          correct: Math.max(q.correct, p.correct),
-          box: newer.box,
-          due: newer.due,
-          lastSeen: newer.lastSeen
-        };
+        const p = src[qid] || {};
+        const shards = progressShards(p);
+        const lastSeen = str(p.lastSeen);
+        const cur = out[qid];
+        if (!cur) {
+          out[qid] = {
+            by: mergeShardMaps(shards, null, ['seen', 'correct']),
+            box: num(p.box),
+            due: str(p.due),
+            lastSeen: lastSeen
+          };
+          return;
+        }
+        cur.by = mergeShardMaps(cur.by, shards, ['seen', 'correct']);
+        /* lịch ôn (box/due) lấy bản có lastSeen mới hơn */
+        if (lastSeen > str(cur.lastSeen)) {
+          cur.box = num(p.box);
+          cur.due = str(p.due);
+          cur.lastSeen = lastSeen;
+        }
       });
     };
     add(a); add(b);
+    Object.keys(out).forEach((qid) => {
+      const t = totalsOf(out[qid].by, ['seen', 'correct']);
+      out[qid].seen = t.seen;
+      out[qid].correct = t.correct;
+    });
     return out;
   }
 
@@ -89,26 +141,27 @@
     const add = (src) => {
       if (!isObj(src)) return;
       Object.keys(src).forEach((d) => {
-        const x = src[d] || {};
-        const c = out[d] || { answered: 0, correct: 0, minutes: 0 };
-        out[d] = {
-          answered: Math.max(num(c.answered), num(x.answered)),
-          correct: Math.max(num(c.correct), num(x.correct)),
-          minutes: Math.max(num(c.minutes), num(x.minutes))
-        };
+        const shards = dailyShards(src[d] || {});
+        const cur = out[d];
+        if (!cur) {
+          out[d] = { by: mergeShardMaps(shards, null, ['answered', 'correct', 'minutes']) };
+          return;
+        }
+        cur.by = mergeShardMaps(cur.by, shards, ['answered', 'correct', 'minutes']);
       });
     };
     add(a); add(b);
+    Object.keys(out).forEach((d) => {
+      const t = totalsOf(out[d].by, ['answered', 'correct', 'minutes']);
+      out[d].answered = t.answered;
+      out[d].correct = t.correct;
+      out[d].minutes = t.minutes;
+    });
     return out;
   }
 
-  function normMistake(m) {
-    return {
-      count: num(m && m.count),
-      reason: str(m && m.reason),
-      fixed: !!(m && m.fixed),
-      lastWrong: str(m && m.lastWrong)
-    };
+  function mistakeEventTime(m) {
+    return [str(m && m.fixedAt), str(m && m.deletedAt), str(m && m.lastWrong)].sort().pop() || '';
   }
 
   function mergeMistakes(a, b) {
@@ -116,20 +169,38 @@
     const add = (src) => {
       if (!isObj(src)) return;
       Object.keys(src).forEach((qid) => {
-        const m = normMistake(src[qid]);
-        const c = out[qid];
-        if (!c) { out[qid] = m; return; }
-        const newer = m.lastWrong > c.lastWrong ? m : c;
-        const older = newer === m ? c : m;
+        const m = src[qid] || {};
+        const rec = {
+          by: mistakeShards(m),
+          reason: str(m.reason),
+          reasonAt: str(m.reasonAt),
+          fixed: !!m.fixed,
+          fixedAt: str(m.fixedAt),
+          lastWrong: str(m.lastWrong),
+          deleted: !!m.deleted,
+          deletedAt: str(m.deletedAt)
+        };
+        const cur = out[qid];
+        if (!cur) { out[qid] = rec; return; }
+        /* sự kiện nào mới hơn (khắc phục / xoá / sai lại) thì quyết định trạng thái */
+        const newer = mistakeEventTime(rec) > mistakeEventTime(cur) ? rec : cur;
+        const older = newer === rec ? cur : rec;
         out[qid] = {
-          count: Math.max(c.count, m.count),
+          by: mergeCountMap(cur.by, rec.by),
           reason: newer.reason || older.reason,
+          reasonAt: maxIso(newer.reasonAt, older.reasonAt),
           fixed: newer.fixed,
-          lastWrong: maxIso(newer.lastWrong, older.lastWrong)
+          fixedAt: maxIso(newer.fixedAt, older.fixedAt),
+          lastWrong: maxIso(newer.lastWrong, older.lastWrong),
+          deleted: newer.deleted,
+          deletedAt: maxIso(newer.deletedAt, older.deletedAt)
         };
       });
     };
     add(a); add(b);
+    Object.keys(out).forEach((qid) => {
+      out[qid].count = Object.keys(out[qid].by || {}).reduce((s, k) => s + num(out[qid].by[k]), 0);
+    });
     return out;
   }
 

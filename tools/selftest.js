@@ -215,12 +215,18 @@ eq('sync: 6 nhóm dữ liệu đồng bộ', Sync.FIELDS, ['progress', 'attempts
 eq('sync: buildDoc đóng đúng 6 nhóm', Object.keys(docA.data).sort(),
   ['attempts', 'custom', 'daily', 'hidden', 'mistakes', 'progress']);
 eq('sync: attempts union theo id, sắp theo thời gian', mergedDoc.data.attempts.map((a) => a.id), ['a1', 'a2', 'a3']);
-eq('sync: progress lấy bản mới hơn', mergedDoc.data.progress.q1,
-  { seen: 3, correct: 3, box: 2, due: '2026-03-09', lastSeen: '2026-03-04' });
-eq('sync: daily lấy max, không cộng dồn', mergedDoc.data.daily['2026-03-01'],
-  { answered: 10, correct: 7, minutes: 20 });
-eq('sync: mistakes gộp count + giữ reason + fixed mới hơn', mergedDoc.data.mistakes.q1,
-  { count: 2, reason: 'nhầm', fixed: true, lastWrong: '2026-03-04' });
+eq('sync: progress lấy bản mới hơn', [
+  mergedDoc.data.progress.q1.seen, mergedDoc.data.progress.q1.correct,
+  mergedDoc.data.progress.q1.box, mergedDoc.data.progress.q1.due, mergedDoc.data.progress.q1.lastSeen
+], [3, 3, 2, '2026-03-09', '2026-03-04']);
+eq('sync: daily không cộng dồn khi chưa có shard', [
+  mergedDoc.data.daily['2026-03-01'].answered, mergedDoc.data.daily['2026-03-01'].correct,
+  mergedDoc.data.daily['2026-03-01'].minutes
+], [10, 7, 20]);
+eq('sync: mistakes gộp count + giữ reason + fixed mới hơn', [
+  mergedDoc.data.mistakes.q1.count, mergedDoc.data.mistakes.q1.reason,
+  mergedDoc.data.mistakes.q1.fixed, mergedDoc.data.mistakes.q1.lastWrong
+], [2, 'nhầm', true, '2026-03-04']);
 eq('sync: mistakes giữ bản riêng của mỗi máy', Object.keys(mergedDoc.data.mistakes).sort(), ['q1', 'q2']);
 eq('sync: custom union theo id', mergedDoc.data.custom.map((q) => q.id), ['c1', 'c2']);
 eq('sync: hidden union', mergedDoc.data.hidden.slice().sort(), ['q10', 'q9']);
@@ -244,6 +250,88 @@ const manyB = { attempts: [{ id: 'zz', at: '2027-01-01T00:00:00.000Z' }] };
 const capped = Sync.mergeDocs({ data: manyA }, { data: manyB }).data.attempts;
 eq('sync: gộp 501 lượt → cắt còn 500', capped.length, 500);
 eq('sync: sau khi cắt vẫn giữ lượt mới nhất', capped[capped.length - 1].id, 'zz');
+
+/* ═══════════ 6c. bộ đếm chia theo thiết bị → đồng bộ nhiều máy chính xác ═══════════ */
+const legacyState = Core.normalizeShards({
+  progress: { q1: { seen: 2, correct: 1, box: 1, due: '2026-03-05', lastSeen: '2026-03-01' } },
+  daily: { '2026-03-01': { answered: 4, correct: 3, minutes: 6 } },
+  mistakes: { q1: { count: 2, reason: 'x', fixed: false, lastWrong: '2026-03-01' } }
+});
+eq('shard: legacy progress → by', legacyState.progress.q1.by, { legacy: { seen: 2, correct: 1 } });
+eq('shard: legacy daily → by', legacyState.daily['2026-03-01'].by,
+  { legacy: { answered: 4, correct: 3, minutes: 6 } });
+eq('shard: legacy mistakes → by', legacyState.mistakes.q1.by, { legacy: 2 });
+eq('shard: migrate không đổi tổng', [
+  legacyState.progress.q1.seen, legacyState.progress.q1.correct,
+  legacyState.daily['2026-03-01'].minutes, legacyState.mistakes.q1.count
+], [2, 1, 6, 2]);
+eq('shard: field mới có giá trị mặc định', [
+  legacyState.mistakes.q1.fixedAt, legacyState.mistakes.q1.deleted, legacyState.mistakes.q1.deletedAt
+], ['', false, '']);
+
+const pShard = legacyState.progress.q1;
+Core.bumpProgress(pShard, 'devA', true);
+Core.bumpProgress(pShard, 'devA', false);
+eq('bump progress: tổng = legacy + devA', [pShard.seen, pShard.correct], [4, 2]);
+eq('bump progress: devA đếm riêng', pShard.by.devA, { seen: 2, correct: 1 });
+eq('bump progress: giữ shard legacy', pShard.by.legacy, { seen: 2, correct: 1 });
+const dShard = legacyState.daily['2026-03-01'];
+Core.bumpDaily(dShard, 'devA', { answered: 2, correct: 2, minutes: 3 });
+eq('bump daily: cộng dồn đúng', [dShard.answered, dShard.correct, dShard.minutes], [6, 5, 9]);
+const mShard = legacyState.mistakes.q1;
+Core.bumpMistake(mShard, 'devA', '2026-03-02');
+eq('bump mistake: count = Σ by', mShard.count, 3);
+eq('bump mistake: mở lại lỗi + lastWrong', [mShard.fixed, mShard.lastWrong], [false, '2026-03-02']);
+
+/* hai máy làm song song trong cùng ngày */
+const devAState = {
+  progress: { q1: { seen: 2, correct: 1, box: 1, due: '2026-03-05', lastSeen: '2026-03-01', by: { devA: { seen: 2, correct: 1 } } } },
+  daily: { '2026-03-01': { answered: 7, correct: 5, minutes: 13, by: { devA: { answered: 7, correct: 5, minutes: 13 } } } },
+  mistakes: { q1: { count: 2, by: { devA: 2 }, reason: '', fixed: false, lastWrong: '2026-03-01' } }
+};
+const devBState = {
+  progress: { q1: { seen: 1, correct: 1, box: 3, due: '2026-03-09', lastSeen: '2026-03-06', by: { devB: { seen: 1, correct: 1 } } } },
+  daily: { '2026-03-01': { answered: 2, correct: 2, minutes: 4, by: { devB: { answered: 2, correct: 2, minutes: 4 } } } },
+  mistakes: { q1: { count: 1, by: { devB: 1 }, reason: '', fixed: false, lastWrong: '2026-03-06' } }
+};
+const docDevA = Sync.buildDoc(devAState, 'devA');
+const docDevB = Sync.buildDoc(devBState, 'devB');
+const merged2 = Sync.mergeDocs(docDevA, docDevB);
+eq('2 máy: số lần sai cộng dồn', merged2.data.mistakes.q1.count, 3);
+eq('2 máy: số câu đã làm cộng dồn', [merged2.data.progress.q1.seen, merged2.data.progress.q1.correct], [3, 2]);
+eq('2 máy: phút học cộng dồn', [
+  merged2.data.daily['2026-03-01'].minutes, merged2.data.daily['2026-03-01'].answered
+], [17, 9]);
+eq('2 máy: lịch ôn lấy bản mới hơn', [
+  merged2.data.progress.q1.box, merged2.data.progress.q1.due
+], [3, '2026-03-09']);
+eq('2 máy: bất biến count = Σ by', merged2.data.mistakes.q1.count,
+  Object.keys(merged2.data.mistakes.q1.by).reduce((s, k) => s + merged2.data.mistakes.q1.by[k], 0));
+eq('2 máy: bất biến seen = Σ by.seen', merged2.data.progress.q1.seen,
+  Object.keys(merged2.data.progress.q1.by).reduce((s, k) => s + merged2.data.progress.q1.by[k].seen, 0));
+eq('2 máy: bất biến minutes = Σ by.minutes', merged2.data.daily['2026-03-01'].minutes,
+  Object.keys(merged2.data.daily['2026-03-01'].by).reduce((s, k) => s + merged2.data.daily['2026-03-01'].by[k].minutes, 0));
+eq('2 máy: merge idempotent (đồng bộ lặp lại không tăng số)',
+  JSON.stringify(Sync.mergeDocs(merged2, docDevB).data), JSON.stringify(merged2.data));
+eq('2 máy: gộp thêm máy thứ 3 vẫn đúng', Sync.mergeDocs(merged2, Sync.buildDoc(
+  { mistakes: { q1: { count: 1, by: { devC: 1 }, lastWrong: '2026-03-07' } } }, 'devC'
+)).data.mistakes.q1.count, 4);
+
+/* khắc phục / xoá / sai lại: sự kiện mới hơn thắng */
+const fixedDoc = Sync.buildDoc({ mistakes: { q1: { count: 1, by: { devA: 1 }, fixed: true, fixedAt: '2026-03-05T10:00:00.000Z', lastWrong: '2026-03-01' } } }, 'devA');
+const openDoc = Sync.buildDoc({ mistakes: { q1: { count: 1, by: { devB: 1 }, fixed: false, fixedAt: '', lastWrong: '2026-03-01' } } }, 'devB');
+const fixedMerged = Sync.mergeDocs(fixedDoc, openDoc).data.mistakes.q1;
+eq('khắc phục: bản đánh dấu sau thắng', [fixedMerged.fixed, fixedMerged.count], [true, 2]);
+eq('khắc phục: sai lại sau đó → mở lại', Sync.mergeDocs(fixedDoc, Sync.buildDoc(
+  { mistakes: { q1: { count: 1, by: { devB: 1 }, fixed: false, lastWrong: '2026-03-09' } } }, 'devB'
+)).data.mistakes.q1.fixed, false);
+const tombDoc = Sync.buildDoc({ mistakes: { q1: { count: 1, by: { devC: 1 }, deleted: true, deletedAt: '2026-03-10T00:00:00.000Z', lastWrong: '2026-03-01' } } }, 'devC');
+eq('xoá: tombstone thắng bản cũ', Sync.mergeDocs(tombDoc, fixedDoc).data.mistakes.q1.deleted, true);
+eq('xoá: tombstone vẫn giữ tổng số lần sai', Sync.mergeDocs(tombDoc, fixedDoc).data.mistakes.q1.count, 2);
+eq('openMistakes bỏ qua tombstone', Core.computeStats({
+  settings: {}, progress: {}, attempts: [], daily: {},
+  mistakes: { a: { deleted: true, fixed: false }, b: { fixed: false }, c: { fixed: true } }
+}, []).openMistakes, 1);
 
 /* ═══════════ 7. bất biến ngân hàng câu hỏi ═══════════ */
 global.window = {};

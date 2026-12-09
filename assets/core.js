@@ -282,7 +282,7 @@
 
     const due = dueReviews(progress, day).filter((qid) => !!qIndex[qid]);
     const mistakes = state.mistakes || {};
-    const openMistakes = Object.keys(mistakes).filter((qid) => !mistakes[qid].fixed);
+    const openMistakes = Object.keys(mistakes).filter((qid) => !mistakes[qid].deleted && !mistakes[qid].fixed);
 
     return {
       totalQuestions: qs.length,
@@ -406,6 +406,102 @@
     return v2;
   }
 
+  /* ───────── bộ đếm chia theo thiết bị ─────────
+     Mỗi bộ đếm giữ phần đóng góp của từng thiết bị trong `by`; tổng (seen/correct/
+     answered/minutes/count) luôn = tổng các phần ⇒ merge nhiều máy là CỘNG DỒN chính xác
+     và idempotent (đồng bộ nhiều lần không làm tăng số). */
+  function shardsOf(entry, fields) {
+    if (entry && entry.by && typeof entry.by === 'object') return entry.by;
+    const legacy = {};
+    (fields || []).forEach((f) => { legacy[f] = Number(entry && entry[f]) || 0; });
+    return { legacy: legacy };
+  }
+
+  function sumShard(by, field) {
+    return Object.keys(by || {}).reduce((s, k) => s + (Number((by[k] || {})[field]) || 0), 0);
+  }
+
+  function sumCounts(by) {
+    return Object.keys(by || {}).reduce((s, k) => s + (Number(by[k]) || 0), 0);
+  }
+
+  function applyTotals(entry, by, fields) {
+    entry.by = by;
+    (fields || []).forEach((f) => { entry[f] = sumShard(by, f); });
+    return entry;
+  }
+
+  function bumpProgress(p, dev, ok) {
+    const e = p || {};
+    const by = shardsOf(e, ['seen', 'correct']);
+    const id = String(dev || 'unknown');
+    if (!by[id]) by[id] = { seen: 0, correct: 0 };
+    by[id].seen = (Number(by[id].seen) || 0) + 1;
+    if (ok) by[id].correct = (Number(by[id].correct) || 0) + 1;
+    return applyTotals(e, by, ['seen', 'correct']);
+  }
+
+  function bumpDaily(d, dev, patch) {
+    const e = d || {};
+    const fields = ['answered', 'correct', 'minutes'];
+    const by = shardsOf(e, fields);
+    const id = String(dev || 'unknown');
+    if (!by[id]) by[id] = { answered: 0, correct: 0, minutes: 0 };
+    fields.forEach((f) => {
+      const n = Number((patch || {})[f]) || 0;
+      if (n) by[id][f] = (Number(by[id][f]) || 0) + n;
+    });
+    return applyTotals(e, by, fields);
+  }
+
+  /* ghi 1 lần trả lời SAI: tăng bộ đếm của thiết bị, mở lại lỗi, xoá tombstone */
+  function bumpMistake(m, dev, dateStr) {
+    const e = m || {};
+    const by = (e.by && typeof e.by === 'object') ? e.by : { legacy: Number(e.count) || 0 };
+    const id = String(dev || 'unknown');
+    by[id] = (Number(by[id]) || 0) + 1;
+    e.by = by;
+    e.count = sumCounts(by);
+    e.lastWrong = dateStr || today();
+    e.fixed = false;
+    e.fixedAt = '';
+    e.deleted = false;
+    e.deletedAt = '';
+    return e;
+  }
+
+  /* thêm shard cho dữ liệu cũ (chưa có `by`) mà không đổi tổng */
+  function normalizeShards(state) {
+    if (!state || typeof state !== 'object') return state;
+    const progress = state.progress || {};
+    Object.keys(progress).forEach((k) => {
+      const p = progress[k] || {};
+      applyTotals(p, shardsOf(p, ['seen', 'correct']), ['seen', 'correct']);
+      progress[k] = p;
+    });
+    const daily = state.daily || {};
+    Object.keys(daily).forEach((k) => {
+      const d = daily[k] || {};
+      applyTotals(d, shardsOf(d, ['answered', 'correct', 'minutes']), ['answered', 'correct', 'minutes']);
+      daily[k] = d;
+    });
+    const mistakes = state.mistakes || {};
+    Object.keys(mistakes).forEach((k) => {
+      const m = mistakes[k] || {};
+      m.by = (m.by && typeof m.by === 'object') ? m.by : { legacy: Number(m.count) || 0 };
+      m.count = sumCounts(m.by);
+      if (m.reason === undefined) m.reason = '';
+      if (m.reasonAt === undefined) m.reasonAt = '';
+      if (m.fixed === undefined) m.fixed = false;
+      if (m.fixedAt === undefined) m.fixedAt = '';
+      if (m.lastWrong === undefined) m.lastWrong = '';
+      if (m.deleted === undefined) m.deleted = false;
+      if (m.deletedAt === undefined) m.deletedAt = '';
+      mistakes[k] = m;
+    });
+    return state;
+  }
+
   return {
     today: today,
     parseDate: parseDate,
@@ -427,6 +523,14 @@
     scoreExam: scoreExam,
     BOX_INTERVALS: BOX_INTERVALS,
     nextBox: nextBox,
+    /* bộ đếm chia theo thiết bị */
+    shardsOf: shardsOf,
+    sumShard: sumShard,
+    sumCounts: sumCounts,
+    bumpProgress: bumpProgress,
+    bumpDaily: bumpDaily,
+    bumpMistake: bumpMistake,
+    normalizeShards: normalizeShards,
     dueReviews: dueReviews,
     computeStats: computeStats,
     heatmapSeries: heatmapSeries,
