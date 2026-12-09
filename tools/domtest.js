@@ -118,7 +118,7 @@ const sandbox = {
   clearInterval: () => {},
   alert: (m) => { fails.push('alert(): ' + m); },
   confirm: () => true,
-  location: { href: 'file:///test.html' },
+  location: { href: 'file:///test.html', origin: 'file://', protocol: 'file:', host: '' },
   scrollTo: () => {},
   addEventListener: () => {},
   removeEventListener: () => {},
@@ -270,6 +270,19 @@ const sess = T.getSession();
 ok('Tạo session thi thử 10 câu', !!sess && sess.qids.length === 10, sess && sess.qids.length);
 ok('Thi thử có giới hạn thời gian', !!sess && sess.limitSec > 0, sess && sess.limitSec);
 ok('Runner render phương án', (elements.get('examRunner').innerHTML || '').indexOf('choice') > 0);
+
+/* đề lấy ngẫu nhiên → đảm bảo câu đầu là câu MỘT đáp án để kiểm tra ghi tiến độ không bị flaky */
+(function forceSingleAnswerFirst() {
+  const qids = T.getSession() ? T.getSession().qids : [];
+  const isMulti = (id) => {
+    const q = sandbox.StudyDesk.bank.questions.find((x) => x.id === id);
+    return !!(q && Array.isArray(q.answers) && q.answers.length > 1);
+  };
+  if (qids.length > 1 && isMulti(qids[0])) {
+    const j = qids.findIndex((id) => !isMulti(id));
+    if (j > 0) { const t = qids[0]; qids[0] = qids[j]; qids[j] = t; }
+  }
+})();
 
 const q0 = T.getSession() ? T.getSession().qids[0] : null;
 step('chooseAnswer(0)', () => T.chooseAnswer(0));
@@ -458,14 +471,89 @@ if (multiQ) {
   ok('Chọn sai cặp → chấm 0/' + multiQ.answers.length, !!wrongAttempt && wrongAttempt.correct === 0, wrongAttempt && wrongAttempt.correct);
 }
 
+/* ═══ THÔNG ĐIỆP LỖI ĐĂNG NHẬP phải hướng dẫn được người dùng ═══ */
+ok('Lỗi popup bị chặn → hướng dẫn cho phép popup',
+  /chặn cửa sổ đăng nhập/i.test(T.syncErrorText(new Error('Google: popup_failed_to_open'))));
+ok('Lỗi origin_mismatch → nhắc Authorized JavaScript origins',
+  /Authorized JavaScript origins/i.test(T.syncErrorText(new Error('Google: origin_mismatch'))));
+ok('Lỗi interaction_required → nhắc Đồng bộ ngay',
+  /Đồng bộ ngay/i.test(T.syncErrorText(new Error('Google: interaction_required'))));
+ok('Lỗi thiếu scope → nhắc drive.appdata',
+  /drive\.appdata/i.test(T.syncErrorText(new Error('Google: invalid_scope'))));
+ok('Chẩn đoán có clientId + trạng thái Google',
+  !!S2.diagnostics().clientId && typeof S2.diagnostics().tokenClient === 'boolean');
+ok('Chẩn đoán: chưa nạp token client trước khi gọi prepare()', S2.diagnostics().tokenClient === false);
+
+/* ═══ ĐĂNG NHẬP GOOGLE: mô phỏng popup + Drive (không cần mạng) ═══ */
+const sessStore = new Map();
+sandbox.sessionStorage = {
+  getItem: (k) => (sessStore.has(k) ? sessStore.get(k) : null),
+  setItem: (k, v) => { sessStore.set(k, String(v)); },
+  removeItem: (k) => { sessStore.delete(k); },
+  clear: () => sessStore.clear()
+};
+const fetchLog = [];
+sandbox.fetch = (url, init) => {
+  const u = String(url);
+  fetchLog.push(((init && init.method) || 'GET') + ' ' + u);
+  let body = {};
+  if (/userinfo/.test(u)) body = { sub: 'u-demo', email: 'demo@gmail.com', name: 'Demo', picture: '' };
+  else if (/upload\/drive\/v3\/files/.test(u)) body = { id: 'file-demo', modifiedTime: '2026-12-09T00:00:00.000Z' };
+  else if (/drive\/v3\/files\?/.test(u)) body = { files: [] };
+  else if (/drive\/v3\/files\//.test(u)) body = { app: 'studydesk-istqb', data: {} };
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve(body),
+    text: () => Promise.resolve(JSON.stringify(body))
+  });
+};
+sandbox.google = {
+  accounts: {
+    oauth2: {
+      initTokenClient: (cfg) => ({
+        requestAccessToken: (req) => {
+          fetchLog.push('popup ' + JSON.stringify(req || {}));
+          cfg.callback({ access_token: 'tok-demo', expires_in: 3600, scope: 'demo' });
+        }
+      })
+    }
+  }
+};
+
 /* ═══════════ tổng kết ═══════════ */
-console.log('');
-console.log('--------------------------------------------------');
-if (!fails.length) {
-  console.log('PASS ' + pass + '/' + pass + ' kiem tra UI');
-  process.exit(0);
-} else {
-  console.log('FAIL ' + fails.length + '/' + (pass + fails.length) + ':');
-  fails.forEach((f) => console.log('   - ' + f));
-  process.exit(1);
+function summary() {
+  console.log('');
+  console.log('--------------------------------------------------');
+  if (!fails.length) {
+    console.log('PASS ' + pass + '/' + pass + ' kiem tra UI');
+    process.exit(0);
+  } else {
+    console.log('FAIL ' + fails.length + '/' + (pass + fails.length) + ':');
+    fails.forEach((f) => console.log('   - ' + f));
+    process.exit(1);
+  }
 }
+
+Promise.resolve()
+  .then(() => S2.prepare())
+  .then(() => {
+    ok('prepare(): token client sẵn sàng trước khi bấm nút', S2.diagnostics().tokenClient === true);
+    T.signInGoogle();
+    return new Promise((res) => setTimeout(res, 150));   // đợi chuỗi promise đăng nhập + đồng bộ
+  })
+  .then(() => {
+    const acc = T.getAuth();
+    ok('Đăng nhập Google: nhận được tài khoản', !!acc && acc.email === 'demo@gmail.com', acc);
+    ok('Đăng nhập: đổi localStorage sang key theo tài khoản',
+      T.stateKey() === 'sangtb_studydesk_v2:u-demo', T.stateKey());
+    ok('Đăng nhập: đã gọi Drive API', fetchLog.some((u) => /drive\/v3\/files/.test(u)), fetchLog.length);
+    ok('Đăng nhập: đã tạo file đồng bộ trên Drive', fetchLog.some((u) => /upload\/drive\/v3\/files/.test(u)));
+    ok('Đăng nhập: header hiện email tài khoản',
+      /demo@gmail\.com/.test(elements.get('authSlot').innerHTML || ''));
+    ok('Đăng nhập: panel chuyển sang "Đã kết nối"',
+      elements.get('syncPill').textContent === 'Đã kết nối', elements.get('syncPill').textContent);
+    ok('Đăng nhập: chẩn đoán báo có token', S2.diagnostics().hasToken === true);
+  })
+  .catch((e) => { fails.push('luồng đăng nhập (async) → ' + (e && e.message)); })
+  .then(summary);

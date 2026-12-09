@@ -138,13 +138,39 @@ function restoreAccount() {
 }
 
 function syncErrorText(e) {
-  const msg = (e && e.message) ? e.message : String(e || 'lỗi không rõ');
-  /* lỗi cấu hình (chưa bật Drive API, thiếu scope…) → hiện nguyên văn để dễ sửa */
-  if (/Drive API|invalid_scope|access_denied|Không tải được|từ chối/i.test(msg)) return msg;
-  if (/Google|interaction_required|popup|token/i.test(msg)) {
-    return 'Phiên Google đã hết — bấm "Đồng bộ ngay" để kết nối lại';
+  const raw = (e && e.message) ? e.message : String(e || 'lỗi không rõ');
+  const origin = (typeof location !== 'undefined' && location.origin) ? location.origin : 'origin này';
+  if (/popup_failed_to_open|popup_closed|could not open popup/i.test(raw)) {
+    return 'Trình duyệt đã chặn cửa sổ đăng nhập Google. Bấm biểu tượng "popup bị chặn" trên thanh địa chỉ → chọn "Luôn cho phép" cho trang này, rồi bấm lại.';
   }
-  return msg;
+  if (/origin_mismatch/i.test(raw)) {
+    return 'Origin ' + origin + ' chưa được khai báo trong OAuth client — thêm vào Authorized JavaScript origins (Google Cloud Console).';
+  }
+  if (/idpiframe_initialization_failed/i.test(raw)) {
+    return 'Google bị chặn cookie bên thứ ba — cho phép cookie cho accounts.google.com rồi thử lại.';
+  }
+  if (/invalid_scope/i.test(raw)) {
+    return 'Thiếu scope drive.appdata trong OAuth consent screen (Google Cloud Console).';
+  }
+  if (/access_denied/i.test(raw)) {
+    return 'Bạn đã huỷ đăng nhập, hoặc tài khoản chưa nằm trong Test users của OAuth consent screen.';
+  }
+  if (/invalid_client|unauthorized_client|deleted_client/i.test(raw)) {
+    return 'Client ID không hợp lệ, hoặc chưa bật Google Drive API cho project.';
+  }
+  if (/redirect_uri_mismatch/i.test(raw)) {
+    return 'Redirect URI chưa khai báo trong OAuth client (Google Cloud Console).';
+  }
+  if (/drive api/i.test(raw)) {
+    return 'Google Drive API báo lỗi: ' + raw;
+  }
+  if (/interaction_required|login_required|phiên google/i.test(raw)) {
+    return 'Phiên Google đã hết — bấm "Đồng bộ ngay" để kết nối lại.';
+  }
+  if (/Không tải được thư viện|Không chèn được/i.test(raw)) {
+    return 'Không tải được thư viện đăng nhập Google (mạng chặn hoặc adblock). Kiểm tra mạng rồi bấm lại.';
+  }
+  return raw;
 }
 
 function renderAuth() {
@@ -197,6 +223,20 @@ function renderSyncPanel() {
       (last ? ' · lần cuối ' + esc(last) : ' · chưa đồng bộ') +
       (stats ? ' · ' + stats.attempts + ' lượt thi · ' + stats.questions + ' câu đã làm' : '')
     : 'Dữ liệu được lưu trong thư mục ẩn của app trong Drive của chính bạn — mỗi tài khoản Google một bộ dữ liệu riêng.') + '</div>';
+
+  const diag = Sync ? Sync.diagnostics() : null;
+  if (diag) {
+    const bits = [];
+    bits.push('origin ' + (diag.origin || '?'));
+    bits.push('Client ID ' + (diag.clientId ? diag.clientId.slice(0, 14) + '…' : 'chưa có'));
+    bits.push('Google ' + (diag.tokenClient ? 'sẵn sàng' : (diag.gisReady ? 'đã tải' : 'chưa tải')));
+    bits.push('token ' + (diag.hasToken ? 'có (' + diag.tokenExpiresIn + 's)' : 'chưa'));
+    if (diag.lastError) bits.push('lỗi cuối: ' + diag.lastError);
+    html += '<div class="syncline" style="font-size:12px">Chẩn đoán: ' + esc(bits.join(' · ')) + '</div>';
+    if (diag.protocol && diag.protocol !== 'https:' && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(diag.origin || '')) {
+      html += '<div class="notice red" style="margin-top:8px">Trang phải mở bằng <b>https</b> (GitHub Pages). Với <code>file://</code> hoặc <code>http://</code> Google sẽ chặn đăng nhập.</div>';
+    }
+  }
 
   if (SYNCING) html += '<div class="syncline">Đang đồng bộ…</div>';
   if (syncInfo.error) html += '<div class="notice red" style="margin-top:10px">' + esc(syncInfo.error) + '</div>';
@@ -255,7 +295,8 @@ function syncNow(opts) {
     })
     .catch((e) => {
       syncInfo.error = syncErrorText(e);
-      if (!opts.silent) toast(syncInfo.error);
+      if (typeof console !== 'undefined' && console.error) console.error('[StudyDesk sync]', e && (e.message || e));
+      if (!opts.silent) toast(syncInfo.error, 6000);
       return false;
     })
     .then((val) => {
@@ -286,7 +327,12 @@ function signInGoogle() {
   toast('Đang mở cửa sổ đăng nhập Google…');
   Sync.signIn()
     .then((u) => switchAccount(u))
-    .catch((e) => toast(syncErrorText(e)));
+    .catch((e) => {
+      if (typeof console !== 'undefined' && console.error) console.error('[StudyDesk sign-in]', e && (e.message || e));
+      syncInfo.error = syncErrorText(e);
+      renderSyncPanel();
+      toast(syncInfo.error, 6000);
+    });
 }
 
 /* đổi sang dữ liệu của tài khoản vừa đăng nhập rồi đồng bộ */
@@ -371,13 +417,13 @@ function truncate(s, n) {
 function pct(x) { return (Math.round(x * 10) / 10) + '%'; }
 
 let toastTimer = null;
-function toast(msg) {
+function toast(msg, ms) {
   const el = $('toast');
   if (!el) return;
   el.textContent = msg;
   el.classList.add('show');
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  toastTimer = setTimeout(() => el.classList.remove('show'), ms || 2600);
 }
 
 function applyTheme() {
@@ -1982,6 +2028,8 @@ function init() {
   renderAuth();
   renderSyncPanel();
   if (AUTH) setTimeout(() => { syncNow({ silent: true }); }, 1500);
+  /* nạp sẵn thư viện Google + tạo token client → bấm nút là cửa sổ đăng nhập mở ngay (không bị chặn popup) */
+  if (Sync) setTimeout(() => { Sync.prepare().catch(() => { /* offline thì bỏ qua */ }); }, 800);
 
   rotateSnapshot(false);
   setInterval(() => rotateSnapshot(false), 30 * 60 * 1000);
@@ -2026,6 +2074,8 @@ window.StudyDesk = {
     applyCloudDoc: applyCloudDoc,
     syncNow: syncNow,
     saveClientId: saveClientId,
+    signInGoogle: signInGoogle,
+    syncErrorText: syncErrorText,
     stateKey: stateKey,
     getAuth: () => AUTH
   }

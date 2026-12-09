@@ -97,6 +97,19 @@ Web vẫn chạy offline như cũ. Khi cần học trên cả điện thoại v�
 - Người dùng thu hồi quyền → Google xoá file app trong Drive (bản trên máy vẫn còn) → thỉnh thoảng vẫn nên **Sao lưu JSON**.
 - Chỉ lúc đồng bộ mới gọi Google; học offline vẫn bình thường.
 
+### Sự cố đăng nhập (xử lý nhanh)
+
+| Hiện tượng | Nguyên nhân & cách xử lý |
+|---|---|
+| Bấm **Đăng nhập Google** mà **không có cửa sổ nào hiện ra** | Trình duyệt chặn popup. Bấm biểu tượng **popup bị chặn** trên thanh địa chỉ → *Luôn cho phép* cho trang → bấm lại. (Web đã nạp sẵn thư viện Google khi mở trang nên lần bấm **thứ hai** chắc chắn mở.) |
+| Popup báo *Access blocked* / *origin_mismatch* | Thêm đúng `https://sangtb17.github.io` vào *Authorized JavaScript origins*; tài khoản phải nằm trong **Test users** nếu app ở chế độ Testing. |
+| Báo `invalid_scope` | Chưa thêm scope `https://www.googleapis.com/auth/drive.appdata` trong *OAuth consent screen*. |
+| Báo lỗi `Drive API 403/404` | Chưa **Enable Google Drive API** cho project. |
+| Mở bằng `file://` / `http://` | Google chặn đăng nhập — phải mở bằng **https** (GitHub Pages). |
+| Mở trong **Zalo/Facebook** | In-app browser chặn đăng nhập Google → mở bằng Chrome/Safari. |
+
+Trong *Dữ liệu & cài đặt → Đồng bộ Google Drive* luôn có dòng **Chẩn đoán** (origin · Client ID · thư viện Google · token · lỗi cuối) để biết đang tắc ở đâu; lỗi chi tiết cũng in ra Console (`F12`).
+
 ## 6. Theo dõi tiến độ
 
 - **Độ sẵn sàng thi (0–100)** = 50% điểm trung bình 5 bài gần nhất + 30% độ phủ ngân hàng + 20% tỉ lệ đạt mốc 65%.
@@ -142,7 +155,7 @@ dedupe theo nội dung và ghi báo cáo vào `reports/bank-qa.md`.
 
 ```powershell
 node tools/selftest.js     # 99 assert: ngày tháng, chấm điểm (1 & nhiều đáp án), buildExam, SRS, thống kê, migrate, merge đồng bộ, bất biến bank
-node tools/domtest.js      # 86 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, câu chọn 2 đáp án, nộp bài, các view, đồng bộ Drive)
+node tools/domtest.js      # 100 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, câu chọn 2 đáp án, nộp bài, các view, đăng nhập + đồng bộ Drive)
 node --check assets/app.js; node --check assets/sync.js   # kiểm tra cú pháp
 ```
 

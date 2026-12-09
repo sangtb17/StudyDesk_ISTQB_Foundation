@@ -7,10 +7,10 @@
    Không dùng thư viện ngoài.
    ============================================================ */
 (function (root, factory) {
-  const api = factory();
+  const api = factory(root);
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof root !== 'undefined' && root) root.StudyDeskSync = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
   /* OAuth Client ID (loại "Web application") — có thể dán trong web, không cần sửa code */
@@ -237,6 +237,9 @@
   /* ═════════════ Google Drive (chỉ chạy trong trình duyệt) ═════════════ */
   let tokenCache = null;
   let gisLoader = null;
+  let tokenClient = null;      // client tạo sẵn → requestAccessToken() gọi được ngay trong cú click
+  let pending = null;          // lần xin token đang chờ { promise, resolve, reject }
+  let lastError = '';          // lỗi Google gần nhất (hiển thị ở phần chẩn đoán)
 
   function session() {
     try { return (typeof sessionStorage !== 'undefined' && sessionStorage) || null; } catch (e) { return null; }
@@ -298,15 +301,23 @@
     return gisLoader;
   }
 
-  function requestToken(opts) {
-    opts = opts || {};
-    return loadGis().then(() => new Promise((resolve, reject) => {
-      const client = root.google.accounts.oauth2.initTokenClient({
+  /* Tạo token client MỘT LẦN và giữ sẵn — nhờ vậy requestAccessToken() được gọi
+     ĐỒNG BỘ ngay trong cú click, không bị trình duyệt chặn popup (lỗi hay gặp trên Safari/iOS). */
+  function prepare() {
+    if (tokenClient) return Promise.resolve(tokenClient);
+    if (!clientId()) return Promise.reject(new Error('Chưa có Google Client ID'));
+    return loadGis().then(() => {
+      if (tokenClient) return tokenClient;
+      tokenClient = root.google.accounts.oauth2.initTokenClient({
         client_id: clientId(),
         scope: SCOPE,
         callback: (resp) => {
+          const job = pending;
+          pending = null;
+          if (!job) return;
           if (!resp || resp.error) {
-            reject(new Error('Google từ chối quyền truy cập: ' + str(resp && resp.error)));
+            lastError = str(resp && resp.error) || 'error';
+            job.reject(new Error('Google từ chối quyền truy cập: ' + lastError));
             return;
           }
           saveToken({
@@ -314,16 +325,41 @@
             expires_at: Date.now() + Math.max(60, num(resp.expires_in) - 120) * 1000,
             scope: str(resp.scope)
           });
-          resolve(resp.access_token);
+          lastError = '';
+          job.resolve(resp.access_token);
         },
         error_callback: (err) => {
-          reject(new Error('Google: ' + str((err && (err.type || err.message)) || 'không lấy được token')));
+          const job = pending;
+          pending = null;
+          lastError = str((err && (err.type || err.message)) || 'không lấy được token');
+          if (job) job.reject(new Error('Google: ' + lastError));
         }
       });
+      return tokenClient;
+    });
+  }
+
+  function requestToken(opts) {
+    opts = opts || {};
+    if (pending) return pending.promise;
+    const open = () => {
+      let resolveFn = null;
+      let rejectFn = null;
+      const promise = new Promise((resolve, reject) => { resolveFn = resolve; rejectFn = reject; });
+      pending = { promise: promise, resolve: resolveFn, reject: rejectFn };
       const req = {};
       if (opts.silent) req.prompt = '';
-      client.requestAccessToken(req);
-    }));
+      try {
+        tokenClient.requestAccessToken(req);   /* gọi đồng bộ, ngay trong cú click */
+      } catch (e) {
+        pending = null;
+        lastError = str((e && e.message) || e);
+        rejectFn(e);
+      }
+      return promise;
+    };
+    if (tokenClient) return open();
+    return prepare().then(open);
   }
 
   /* opts.force = true → nếu chưa có token hợp lệ thì mở hộp thoại Google (cần cú click của người dùng);
@@ -333,6 +369,22 @@
     const cached = readToken();
     if (cached && cached.expires_at > Date.now() + 5000) return Promise.resolve(cached.access_token);
     return requestToken({ silent: !opts.force });
+  }
+
+  /* thông tin để hiển thị ở phần chẩn đoán trên UI */
+  function diagnostics() {
+    const t = readToken();
+    const loc = (typeof location !== 'undefined') ? location : null;
+    return {
+      origin: loc ? str(loc.origin || (loc.protocol + '//' + loc.host)) : '',
+      protocol: loc ? str(loc.protocol) : '',
+      clientId: clientId(),
+      gisReady: !!(tokenClient || (root.google && root.google.accounts && root.google.accounts.oauth2)),
+      tokenClient: !!tokenClient,
+      hasToken: !!t,
+      tokenExpiresIn: t ? Math.max(0, Math.round((num(t.expires_at) - Date.now()) / 1000)) : 0,
+      lastError: lastError
+    };
   }
 
   function api(token, url, init) {
@@ -450,6 +502,8 @@
     setClientId: setClientId,
     hasToken: () => !!readToken(),
     loadGis: loadGis,
+    prepare: prepare,
+    diagnostics: diagnostics,
     requestToken: requestToken,
     signIn: signIn,
     signOut: signOut,
