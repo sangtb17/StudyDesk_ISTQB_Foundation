@@ -1051,6 +1051,37 @@ function chaptersWithCounts() {
   }));
 }
 
+/* Lịch sử làm "Đề gốc": examId → { count, best, last, passed } */
+function examHistory() {
+  const passMark = Number(S.settings.passMark) || 65;
+  const hist = {};
+  (S.attempts || []).forEach((a) => {
+    if (!a || a.mode !== 'examset' || !a.examId) return;
+    const h = hist[a.examId] || { count: 0, best: 0, last: '', passed: false };
+    const score = Number(a.percent) || 0;
+    h.count += 1;
+    h.best = Math.max(h.best, score);
+    if (!h.last || String(a.at || '') > String(h.last)) h.last = String(a.at || '');
+    if (a.passed || score >= passMark) h.passed = true;
+    hist[a.examId] = h;
+  });
+  return hist;
+}
+
+/* thẻ chọn đề gốc — đề đã nộp bài được đánh dấu ✓ */
+function examCardHtml(e, hist) {
+  const h = hist ? hist[e.id] : null;
+  const when = h && h.last ? sinceText(h.last) : '';
+  const tip = h ? 'Đã làm ' + h.count + ' lần · cao nhất ' + h.best + '%' + (when ? ' · ' + when : '') : 'Chưa làm đề này';
+  return '<button class="examcard' + (S.ui.examId === e.id ? ' on' : '') + (h ? ' done' : '') + '"' +
+    ' data-act="pick-exam" data-id="' + esc(e.id) + '" title="' + esc(tip) + '">' +
+    '<b>' + esc(e.title) + '</b>' +
+    '<span>' + e.qids.length + ' câu' + (h ? ' · đã làm ' + h.count + ' lần' : '') + '</span>' +
+    (h ? '<span class="examdone">✓ ' + (h.passed ? 'Đạt' : 'Chưa đạt') + ' · cao nhất ' + h.best + '%' +
+      (when ? ' · ' + esc(when) : '') + '</span>' : '') +
+    '</button>';
+}
+
 function selectField(id, label, options, value) {
   const list = options.slice();
   if (!list.some((o) => String(o[0]) === String(value))) list.push([value, String(value)]);
@@ -1084,15 +1115,16 @@ function renderExamSetup() {
     panel.push(hint);
     const fullExams = BANK.exams.filter((e) => e.kind === 'exam');
     const chExams = BANK.exams.filter((e) => e.kind === 'chapter');
+    const hist = examHistory();
+    const doneN = BANK.exams.filter((e) => hist[e.id]).length;
+    panel.push('<div class="small" style="margin:6px 0 2px">' +
+      '<span class="pill ' + (doneN ? 'green' : 'muted') + '">Đã làm ' + doneN + '/' + BANK.exams.length + ' đề</span>' +
+      '<span class="tiny" style="margin-left:8px">Thẻ có dấu ✓ là đề bạn đã nộp bài.</span></div>');
     panel.push('<div class="small" style="margin:6px 0 4px"><b>Đề full exam</b> (' + fullExams.length + ')</div>');
-    panel.push('<div class="examcards">' + fullExams.map((e) =>
-      '<button class="examcard' + (ui.examId === e.id ? ' on' : '') + '" data-act="pick-exam" data-id="' + esc(e.id) + '">' +
-        '<b>' + esc(e.title) + '</b><span>' + e.qids.length + ' câu</span></button>').join('') + '</div>');
+    panel.push('<div class="examcards">' + fullExams.map((e) => examCardHtml(e, hist)).join('') + '</div>');
     if (chExams.length) {
       panel.push('<div class="small" style="margin:14px 0 4px"><b>Đề theo chương</b> (' + chExams.length + ')</div>');
-      panel.push('<div class="examcards">' + chExams.map((e) =>
-        '<button class="examcard' + (ui.examId === e.id ? ' on' : '') + '" data-act="pick-exam" data-id="' + esc(e.id) + '">' +
-          '<b>' + esc(e.title) + '</b><span>' + e.qids.length + ' câu</span></button>').join('') + '</div>');
+      panel.push('<div class="examcards">' + chExams.map((e) => examCardHtml(e, hist)).join('') + '</div>');
     }
   } else if (ui.mode === 'chapter' || ui.mode === 'practice') {
     panel.push(hint);
@@ -1187,6 +1219,7 @@ function startExam() {
     id: 's' + Date.now().toString(36),
     mode: ui.mode,
     label: labels[ui.mode] || 'Luyện tập',
+    examId: ui.mode === 'examset' ? ui.examId : null,
     qids: built.qids.slice(),
     answers: {},
     flags: {},
@@ -1492,7 +1525,7 @@ function submitExam(auto) {
     date: d,
     mode: s.mode,
     label: s.label,
-    examId: s.mode === 'examset' ? S.ui.examId : null,
+    examId: s.mode === 'examset' ? (s.examId || S.ui.examId) : null,
     total: res.total,
     correct: res.correct,
     percent: res.percent,

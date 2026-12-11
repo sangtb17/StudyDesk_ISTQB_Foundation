@@ -5,7 +5,7 @@ Chạy offline, mở bằng double-click, **không cần cài đặt, không c�
 
 - **708 câu hỏi** trích tự động từ 35 file đề gốc (`Theo_Chuong/` + `Bo_de/`, hỗ trợ `.doc` HTML export và `.docx`), có đáp án và lời giải tiếng Việt
 - **26 câu “chọn 2 đáp án”** (Which TWO / Choose TWO / select two) được chấm theo **tập hợp**: phải chọn đủ và không thừa
-- **34 bộ đề** (23 đề full exam + 11 đề theo chương) → làm lại đúng đề gốc
+- **34 bộ đề** (23 đề full exam + 11 đề theo chương) → làm lại đúng đề gốc; thẻ đề đã nộp được **đánh dấu ✓** (số lần làm, điểm cao nhất, đạt/chưa đạt)
 - **61 hình minh hoạ** (biểu đồ chuyển trạng thái, bảng quyết định…) được trích ra `assets/img/`
 - **Tự động lưu** sau mỗi thao tác, kể cả bài đang làm dở
 - **Đồng bộ tuỳ chọn qua Google Drive**: đăng nhập tài khoản Google → tiến độ theo bạn từ điện thoại sang máy tính (mỗi tài khoản một bộ dữ liệu riêng)
@@ -33,8 +33,8 @@ Web_Learn/
 │  └─ img/                              # 61 hình trích từ đề gốc
 ├─ tools/
 │  ├─ extract-bank.js                   # .doc/.docx → bank.js + assets/img + báo cáo QA
-│  ├─ selftest.js                       # test logic + bất biến dữ liệu (82 assert)
-│  ├─ domtest.js                        # smoke test UI bằng DOM giả lập (72 assert)
+│  ├─ selftest.js                       # test logic + bất biến dữ liệu (138 assert)
+│  ├─ domtest.js                        # smoke test UI bằng DOM giả lập (134 assert)
 │  └─ _inspect.js                       # soi nhanh 1 file đề khi cần debug
 ├─ reports/bank-qa.md                   # báo cáo chất lượng ngân hàng câu hỏi
 ├─ Theo_Chuong/ · Bo_de/                # file đề gốc (.doc = HTML export, .docx = Word)
@@ -47,7 +47,7 @@ Web_Learn/
 | Chế độ | Mô tả |
 |---|---|
 | **Thi thử chuẩn** | Đề trộn ngẫu nhiên, chọn 20–60 câu, có đồng hồ đếm ngược, không xem đáp án khi làm, mốc đạt 65% |
-| **Đề gốc** | Làm lại đúng bộ câu của đề FL2024-23 → FL2026-40 (giữ nguyên thứ tự) |
+| **Đề gốc** | Làm lại đúng bộ câu của đề FL2024-23 → FL2026-40 (giữ nguyên thứ tự); thẻ đề **đã nộp bài được đánh dấu ✓** kèm số lần làm, điểm cao nhất, đạt/chưa đạt |
 | **Theo chương** | Chọn 1 hoặc nhiều chương (1→6) để luyện sâu |
 | **Luyện tập** | Hiện đáp án + lời giải ngay khi chọn |
 | **Câu từng sai** | Chỉ các câu trong sổ lỗi chưa khắc phục |

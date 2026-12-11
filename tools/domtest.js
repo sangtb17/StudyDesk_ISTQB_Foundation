@@ -331,9 +331,40 @@ ok('Đề gốc lấy đúng số câu gốc', !!T.getSession() && T.getSession(
 step('nộp đề gốc', () => T.submitExam(true));
 ok('Có 2 lượt làm bài', T.getState().attempts.length === 2, T.getState().attempts.length);
 
+/* đề gốc đã nộp → thẻ đề được đánh dấu ✓ */
+step('mở lại thiết lập đề gốc', () => { T.setMode('examset'); T.renderExamSetup(); });
+const exPanel = elements.get('examModePanel').innerHTML || '';
+ok('Đề đã nộp có đánh dấu done', /class="examcard[^"]*\bdone\b/.test(exPanel), exPanel.slice(0, 120));
+ok('Đề đã làm hiện ✓ + điểm cao nhất', /✓ (Đạt|Chưa đạt) · cao nhất \d+%/.test(exPanel),
+  (exPanel.match(/examdone[^<]*/) || [])[0]);
+ok('Chỉ đánh dấu đúng 1 đề đã làm', (exPanel.match(/class="examcard[^"]*\bdone\b/g) || []).length === 1,
+  (exPanel.match(/class="examcard[^"]*\bdone\b/g) || []).length);
+ok('Có dòng tổng kết số đề đã làm',
+  exPanel.indexOf('Đã làm 1/' + sandbox.StudyDesk.bank.exams.length + ' đề') >= 0,
+  (exPanel.match(/Đã làm \d+\/\d+ đề/) || [])[0]);
+
 /* nạp lại state (mô phỏng tải lại trang) */
 step('reloadState()', () => T.reloadState());
 ok('Nạp lại giữ 2 lượt', T.getState().attempts.length === 2, T.getState().attempts.length);
+step('render lại đề gốc sau khi nạp', () => { T.setMode('examset'); T.renderExamSetup(); });
+ok('Đánh dấu đề đã làm vẫn còn sau khi nạp lại',
+  /class="examcard[^"]*\bdone\b/.test(elements.get('examModePanel').innerHTML || ''));
+
+/* làm lại cùng đề → cộng dồn số lần và giữ điểm cao nhất */
+step('giả lập lượt làm lại điểm cao hơn', () => {
+  T.getState().attempts.push({
+    id: 'a-retry', at: new Date().toISOString(), date: sandbox.StudyDesk.core.today(), mode: 'examset',
+    label: 'Đề gốc', examId: firstExam.id, total: firstExam.qids.length,
+    correct: firstExam.qids.length, percent: 90, passed: true, durationSec: 60, perQ: []
+  });
+  T.setMode('examset'); T.renderExamSetup();
+});
+const retryPanel = elements.get('examModePanel').innerHTML || '';
+ok('Đếm đủ số lần làm lại đề', /· đã làm 2 lần/.test(retryPanel), (retryPanel.match(/đã làm \d+ lần/) || [])[0]);
+ok('Hiện điểm cao nhất trong các lần', /✓ Đạt · cao nhất 90%/.test(retryPanel), (retryPanel.match(/✓[^<]*/) || [])[0]);
+ok('Vẫn chỉ 1 đề được đánh dấu', (retryPanel.match(/class="examcard[^"]*\bdone\b/g) || []).length === 1,
+  (retryPanel.match(/class="examcard[^"]*\bdone\b/g) || []).length);
+step('bỏ lượt giả lập', () => { T.getState().attempts.pop(); });
 const raw = localStorageStub.getItem('sangtb_studydesk_v2');
 ok('localStorage có state v2', !!raw && raw.length > 100, raw && raw.length);
 ok('State gọn, không nhúng 672 câu', !!raw && raw.length < 400000, raw && raw.length);
