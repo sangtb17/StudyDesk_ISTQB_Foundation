@@ -335,10 +335,14 @@ ok('Có 2 lượt làm bài', T.getState().attempts.length === 2, T.getState().a
 step('mở lại thiết lập đề gốc', () => { T.setMode('examset'); T.renderExamSetup(); });
 const exPanel = elements.get('examModePanel').innerHTML || '';
 ok('Đề đã nộp có đánh dấu done', /class="examcard[^"]*\bdone\b/.test(exPanel), exPanel.slice(0, 120));
-ok('Đề đã làm hiện ✓ + điểm cao nhất', /✓ (Đạt|Chưa đạt) · cao nhất \d+%/.test(exPanel),
+ok('Đề đã làm hiện ✓ + điểm cao nhất', /✓ (Đạt|Chưa đạt) · cao nhất [\d.]+%/.test(exPanel),
   (exPanel.match(/examdone[^<]*/) || [])[0]);
 ok('Chỉ đánh dấu đúng 1 đề đã làm', (exPanel.match(/class="examcard[^"]*\bdone\b/g) || []).length === 1,
   (exPanel.match(/class="examcard[^"]*\bdone\b/g) || []).length);
+ok('Đề chưa đạt có class fail (tô đỏ)', /class="examcard[^"]*\bfail\b/.test(exPanel),
+  (exPanel.match(/class="examcard[^"]*/) || [])[0]);
+ok('Điểm cao nhất làm tròn 1 chữ số', !/cao nhất \d+\.\d{2,}/.test(exPanel),
+  (exPanel.match(/cao nhất [^<]*/) || [])[0]);
 ok('Có dòng tổng kết số đề đã làm',
   exPanel.indexOf('Đã làm 1/' + sandbox.StudyDesk.bank.exams.length + ' đề') >= 0,
   (exPanel.match(/Đã làm \d+\/\d+ đề/) || [])[0]);
@@ -364,6 +368,8 @@ ok('Đếm đủ số lần làm lại đề', /· đã làm 2 lần/.test(retry
 ok('Hiện điểm cao nhất trong các lần', /✓ Đạt · cao nhất 90%/.test(retryPanel), (retryPanel.match(/✓[^<]*/) || [])[0]);
 ok('Vẫn chỉ 1 đề được đánh dấu', (retryPanel.match(/class="examcard[^"]*\bdone\b/g) || []).length === 1,
   (retryPanel.match(/class="examcard[^"]*\bdone\b/g) || []).length);
+ok('Đạt rồi thì bỏ class fail', !/class="examcard[^"]*\bfail\b/.test(retryPanel),
+  (retryPanel.match(/class="examcard[^"]*/) || [])[0]);
 step('bỏ lượt giả lập', () => { T.getState().attempts.pop(); });
 const raw = localStorageStub.getItem('sangtb_studydesk_v2');
 ok('localStorage có state v2', !!raw && raw.length > 100, raw && raw.length);

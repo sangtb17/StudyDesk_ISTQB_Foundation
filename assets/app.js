@@ -1072,12 +1072,14 @@ function examHistory() {
 function examCardHtml(e, hist) {
   const h = hist ? hist[e.id] : null;
   const when = h && h.last ? sinceText(h.last) : '';
-  const tip = h ? 'Đã làm ' + h.count + ' lần · cao nhất ' + h.best + '%' + (when ? ' · ' + when : '') : 'Chưa làm đề này';
-  return '<button class="examcard' + (S.ui.examId === e.id ? ' on' : '') + (h ? ' done' : '') + '"' +
+  const best = h ? pct(h.best) : '';
+  const tip = h ? 'Đã làm ' + h.count + ' lần · cao nhất ' + best + (when ? ' · ' + when : '') : 'Chưa làm đề này';
+  const st = h ? (h.passed ? ' done' : ' done fail') : '';
+  return '<button class="examcard' + (S.ui.examId === e.id ? ' on' : '') + st + '"' +
     ' data-act="pick-exam" data-id="' + esc(e.id) + '" title="' + esc(tip) + '">' +
     '<b>' + esc(e.title) + '</b>' +
     '<span>' + e.qids.length + ' câu' + (h ? ' · đã làm ' + h.count + ' lần' : '') + '</span>' +
-    (h ? '<span class="examdone">✓ ' + (h.passed ? 'Đạt' : 'Chưa đạt') + ' · cao nhất ' + h.best + '%' +
+    (h ? '<span class="examdone">✓ ' + (h.passed ? 'Đạt' : 'Chưa đạt') + ' · cao nhất ' + best +
       (when ? ' · ' + esc(when) : '') + '</span>' : '') +
     '</button>';
 }
@@ -1119,7 +1121,7 @@ function renderExamSetup() {
     const doneN = BANK.exams.filter((e) => hist[e.id]).length;
     panel.push('<div class="small" style="margin:6px 0 2px">' +
       '<span class="pill ' + (doneN ? 'green' : 'muted') + '">Đã làm ' + doneN + '/' + BANK.exams.length + ' đề</span>' +
-      '<span class="tiny" style="margin-left:8px">Thẻ có dấu ✓ là đề bạn đã nộp bài.</span></div>');
+      '<span class="tiny" style="margin-left:8px">Thẻ có dấu ✓: xanh = đã đạt, đỏ = chưa đạt.</span></div>');
     panel.push('<div class="small" style="margin:6px 0 4px"><b>Đề full exam</b> (' + fullExams.length + ')</div>');
     panel.push('<div class="examcards">' + fullExams.map((e) => examCardHtml(e, hist)).join('') + '</div>');
     if (chExams.length) {
