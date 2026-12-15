@@ -1614,7 +1614,7 @@ function resultHtml(R) {
       '</div>' +
       '<h3>' + withImages(q.text) + '</h3>' +
       '<div class="choices" style="margin:10px 0 6px">' + opts + '</div>' +
-      '<div class="small" style="margin-top:6px">' + (q.explanation
+      '<div class="explain" style="margin-top:8px">' + (q.explanation
         ? '<b>Lời giải:</b> ' + withImages(q.explanation)
         : '<span class="tiny">Câu này chưa có lời giải trong file gốc.</span>') + '</div>' +
       '<div class="actions"><button class="secondary sm" data-act="open-mistake" data-qid="' + esc(q.id) + '">Xem trong sổ lỗi</button></div>' +
@@ -1715,7 +1715,7 @@ function renderBank() {
       '<div class="small">' + q.options.map((o, i) =>
         '<div style="' + (correctIdx.indexOf(i) >= 0 ? 'color:var(--green);font-weight:650' : '') + '">' +
           String.fromCharCode(65 + i) + '. ' + withImages(o) + (correctIdx.indexOf(i) >= 0 ? ' ✓' : '') + '</div>').join('') + '</div>' +
-      (q.explanation ? '<div class="tiny" style="margin-top:6px"><b>Lời giải:</b> ' + withImages(q.explanation) + '</div>' : '') +
+      (q.explanation ? '<div class="explain" style="margin-top:8px"><b>Lời giải:</b> ' + withImages(q.explanation) + '</div>' : '') +
       '<div class="actions">' +
         (q.custom
           ? '<button class="danger sm" data-act="del-custom" data-qid="' + esc(q.id) + '">Xoá câu này</button>'
@@ -1826,7 +1826,7 @@ function renderMistakes() {
             Core.correctSet(q).map((i) => String.fromCharCode(65 + i)).join(', ') +
             '</b></div>' +
           '<div class="choices" style="margin:10px 0 6px">' + mistakeChoicesHtml(q) + '</div>' +
-          (q.explanation ? '<div class="tiny" style="margin-top:6px"><b>Lời giải:</b> ' + withImages(q.explanation) + '</div>' : '')
+          (q.explanation ? '<div class="explain" style="margin-top:8px"><b>Lời giải:</b> ' + withImages(q.explanation) + '</div>' : '')
         : '<h3>Câu hỏi không còn trong ngân hàng</h3>' + chosenTxt) +
       '<div class="field" style="margin-top:10px"><label>Nguyên nhân / quy tắc cần nhớ</label>' +
         '<textarea data-act="reason" data-qid="' + esc(x.qid) + '" placeholder="Ví dụ: nhầm điều kiện biên, đọc thiếu chữ NOT…">' + esc(x.reason) + '</textarea></div>' +
