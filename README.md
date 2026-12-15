@@ -34,7 +34,7 @@ Web_Learn/
 ├─ tools/
 │  ├─ extract-bank.js                   # .doc/.docx → bank.js + assets/img + báo cáo QA
 │  ├─ selftest.js                       # test logic + bất biến dữ liệu (138 assert)
-│  ├─ domtest.js                        # smoke test UI bằng DOM giả lập (137 assert)
+│  ├─ domtest.js                        # smoke test UI bằng DOM giả lập (139 assert)
 │  └─ _inspect.js                       # soi nhanh 1 file đề khi cần debug
 ├─ reports/bank-qa.md                   # báo cáo chất lượng ngân hàng câu hỏi
 ├─ Theo_Chuong/ · Bo_de/                # file đề gốc (.doc = HTML export, .docx = Word)
@@ -173,7 +173,7 @@ dedupe theo nội dung và ghi báo cáo vào `reports/bank-qa.md`.
 
 ```powershell
 node tools/selftest.js     # 138 assert: ngày tháng, chấm điểm, buildExam, SRS, thống kê, migrate, bộ đếm theo thiết bị, merge đối xứng + hội tụ, so sánh đồng bộ, bất biến bank
-node tools/domtest.js      # 137 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, chọn 2 đáp án, nộp bài, các view, đăng nhập + kéo/đẩy + so sánh/ghi đè Drive)
+node tools/domtest.js      # 139 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, chọn 2 đáp án, nộp bài, các view, đăng nhập + kéo/đẩy + so sánh/ghi đè Drive)
 node --check assets/app.js; node --check assets/sync.js   # kiểm tra cú pháp
 ```
 

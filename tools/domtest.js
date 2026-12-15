@@ -310,6 +310,24 @@ step('kết thúc practice', () => { T.getState().session = null; T.renderExam()
 
 /* các view còn lại */
 step('go(mistakes)', () => T.go('mistakes'));
+/*
+ * HỒI QUY: sổ lỗi sai hiện TẤT CẢ phương án A/B/C/D (tô xanh đáp án đúng, mờ phương án khác)
+ * để đối chiếu với lời giải — không chỉ in mỗi đáp án đúng.
+ */
+const mL = elements.get('mistakeList').innerHTML || '';
+ok('Sổ lỗi sai hiện danh sách phương án', /class="choices"/.test(mL) && /choice locked/.test(mL) && /choice locked[^"]*correct/.test(mL),
+  mL.slice(0, 120));
+(function checkMistakeAllOptions() {
+  const st = T.getState();
+  const openIds = Object.keys(st.mistakes || {})
+    .filter((qid) => !st.mistakes[qid].deleted && !st.mistakes[qid].fixed);
+  const expected = openIds.reduce((s, qid) => {
+    const q = sandbox.StudyDesk.bank.questions.find((x) => x.id === qid);
+    return s + (q ? q.options.length : 0);
+  }, 0);
+  const got = (mL.match(/class="choice locked/g) || []).length;
+  ok('Sổ lỗi sai hiện đủ phương án cho mọi câu', expected > 0 && got === expected, { got: got, expected: expected });
+})();
 step('go(review)', () => T.go('review'));
 step('go(progress)', () => T.go('progress'));
 ok('Render heatmap', (elements.get('heatmap').innerHTML || '').length > 50);

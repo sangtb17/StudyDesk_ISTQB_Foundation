@@ -1782,6 +1782,18 @@ function mistakeEntries() {
   }).sort((a, b) => String(b.lastWrong).localeCompare(String(a.lastWrong)));
 }
 
+/* danh sách đầy đủ phương án A/B/C/D — tô xanh đáp án đúng, làm mờ phương án khác */
+function mistakeChoicesHtml(q) {
+  const correctIdx = Core.correctSet(q);
+  const multiQ = Core.isMulti(q);
+  return q.options.map((opt, i) => {
+    let cls = 'choice locked' + (multiQ ? ' multi' : '');
+    cls += correctIdx.indexOf(i) >= 0 ? ' correct' : ' dim';
+    return '<div class="' + cls + '"><span class="key">' + String.fromCharCode(65 + i) + '</span>' +
+      '<span class="opt-text">' + withImages(opt) + '</span></div>';
+  }).join('');
+}
+
 function renderMistakes() {
   const all = mistakeEntries();
   const open = all.filter((x) => !x.fixed);
@@ -1811,8 +1823,9 @@ function renderMistakes() {
         ? '<h3>' + withImages(q.text) + '</h3>' +
           '<div class="small">Đáp án đúng' + (Core.isMulti(q) ? ' (chọn ' + Core.requiredCount(q) + ')' : '') +
             ': <b style="color:var(--green)">' +
-            Core.correctSet(q).map((i) => String.fromCharCode(65 + i) + '. ' + withImages(q.options[i])).join(' · ') +
+            Core.correctSet(q).map((i) => String.fromCharCode(65 + i)).join(', ') +
             '</b></div>' +
+          '<div class="choices" style="margin:10px 0 6px">' + mistakeChoicesHtml(q) + '</div>' +
           (q.explanation ? '<div class="tiny" style="margin-top:6px"><b>Lời giải:</b> ' + withImages(q.explanation) + '</div>' : '')
         : '<h3>Câu hỏi không còn trong ngân hàng</h3>' + chosenTxt) +
       '<div class="field" style="margin-top:10px"><label>Nguyên nhân / quy tắc cần nhớ</label>' +
