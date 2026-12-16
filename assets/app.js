@@ -71,7 +71,7 @@ function defaults() {
     version: 2,
     bankVersion: BANK.version || 0,
     settings: Core.defaultSettings(),
-    ui: { mode: 'exam', examId: null, chapters: [], examCount: 40, count: 20, shuffle: true, mistakeFilter: 'open', resultFilter: 'all', bankFilter: { q: '', ch: 'all', exam: 'all' } },
+    ui: { mode: 'exam', examId: null, chapters: [], examCount: 40, count: 20, shuffle: true, mistakeFilter: 'open', resultFilter: 'all', bankFilter: { q: '', ch: 'all', exam: 'all' }, review: { count: 'all', until: '' } },
     custom: [],
     hidden: [],
     progress: {},
@@ -88,6 +88,7 @@ function normalizeState(st) {
   const out = Object.assign({}, d, st || {});
   out.settings = Object.assign({}, d.settings, st && st.settings);
   out.ui = Object.assign({}, d.ui, st && st.ui);
+  out.ui.review = Object.assign({ count: 'all', until: '' }, (st && st.ui && st.ui.review) || {});
   out.meta = Object.assign({}, d.meta, st && st.meta);
   ['custom', 'hidden', 'attempts'].forEach((k) => { if (!Array.isArray(out[k])) out[k] = []; });
   ['progress', 'mistakes', 'daily'].forEach((k) => { if (!out[k] || typeof out[k] !== 'object') out[k] = {}; });
@@ -1018,7 +1019,7 @@ const MODES = [
   { id: 'chapter', name: 'Theo chương', hint: 'Chọn 1 hoặc nhiều chương để luyện sâu' },
   { id: 'practice', name: 'Luyện tập', hint: 'Hiện đáp án và giải thích ngay khi chọn' },
   { id: 'wrong', name: 'Câu từng sai', hint: 'Chỉ những câu trong sổ lỗi chưa khắc phục' },
-  { id: 'due', name: 'Đến hạn ôn', hint: 'Những câu cần ôn theo lịch cách quãng' }
+  { id: 'due', name: 'Đến hạn ôn', hint: 'Câu cần ôn theo lịch cách quãng — chọn số câu và ngày muốn ôn' }
 ];
 
 function renderExam() {
@@ -1149,15 +1150,23 @@ function renderExamSetup() {
         (STATS.openMistakes ? 'Hệ thống lấy các câu bạn từng trả lời sai và chưa đánh dấu khắc phục.'
           : 'Chưa có câu lỗi nào. Hãy làm một bài thi thử trước.') +
       '</div></div>');
-  } else {
+  } else if (ui.mode === 'due') {
+    const until = reviewUntil();
+    const custom = until !== Core.today();
+    const pool = reviewQueueItems();
+    const picked = reviewSelectedIds();
     panel.push(hint);
     panel.push('<div class="gaugewrap">' +
-      '<div class="goalring">' + ring(96, 9, STATS.dueCount ? 100 : 0, 'var(--blue)') +
-        '<div class="val"><b>' + STATS.dueCount + '</b><span>đến hạn</span></div></div>' +
+      '<div class="goalring">' + ring(96, 9, picked.length ? 100 : 0, 'var(--blue)') +
+        '<div class="val"><b>' + picked.length + '</b><span>câu sẽ ôn</span></div></div>' +
       '<div class="small" style="flex:1 1 200px">' +
-        (STATS.dueCount ? 'Ôn đúng hạn giúp ghi nhớ lâu hơn. Trả lời đúng sẽ giãn lịch ôn ra.'
-          : 'Hôm nay không có câu nào đến hạn. Quay lại sau hoặc luyện đề mới.') +
+        (picked.length
+          ? 'Ôn đúng hạn giúp ghi nhớ lâu hơn. Trả lời đúng sẽ giãn lịch ôn ra. Tuỳ chọn hiện tại lấy ' +
+            picked.length + '/' + pool.length + ' câu' + (custom ? ' tính tới ' + esc(Core.fmtDate(until)) : '.')
+          : 'Không có câu nào đến hạn' + (custom ? ' tính tới ' + esc(Core.fmtDate(until)) : ' hôm nay') +
+            '. Quay lại sau, chọn ngày xa hơn hoặc luyện đề mới.') +
       '</div></div>');
+    panel.push(reviewOptionsFields('ex-rv-'));
   }
 
   $('examModePanel').innerHTML = panel.join('');
@@ -1179,10 +1188,12 @@ function examOptsForMode() {
     mode: ui.mode,
     chapters: ui.mode === 'chapter' || ui.mode === 'practice' ? (ui.chapters || []) : [],
     examId: ui.examId,
-    count: limited ? (ui.mode === 'exam' ? (ui.examCount || 40) : (ui.count || 20)) : 0,
+    count: ui.mode === 'due'
+      ? reviewLimit()
+      : (limited ? (ui.mode === 'exam' ? (ui.examCount || 40) : (ui.count || 20)) : 0),
     shuffleQ: ui.shuffle !== false,
     wrongIds: wrongIds,
-    dueIds: STATS ? STATS.dueIds : [],
+    dueIds: reviewPoolIds(),
     questions: ALL,
     exams: BANK.exams
   };
@@ -1207,13 +1218,14 @@ function startExam() {
   }
 
   const examTitle = (BANK.exams.find((e) => e.id === ui.examId) || {}).title;
+  const dueUntil = reviewUntil();
   const labels = {
     exam: 'Thi thử · ' + built.qids.length + ' câu',
     examset: examTitle || 'Đề gốc',
     chapter: 'Luyện theo chương',
     practice: 'Luyện tập',
     wrong: 'Câu từng sai',
-    due: 'Ôn đến hạn'
+    due: 'Ôn đến hạn · ' + built.qids.length + ' câu' + (dueUntil !== Core.today() ? ' · tới ' + Core.fmtDate(dueUntil) : '')
   };
 
   LAST_RESULT = null;
@@ -1841,28 +1853,93 @@ function renderMistakes() {
 }
 
 /* ══════════════════ ÔN TẬP CÁCH QUÃNG ══════════════════ */
+/* tuỳ chọn ôn tập: số câu cần ôn + ngày muốn ôn (mọi câu đến hạn tính tới ngày đó) */
+function reviewUntil() {
+  const u = S.ui.review && S.ui.review.until;
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(u || '')) ? u : Core.today();
+}
+
+function reviewLimit() {
+  const c = S.ui.review && S.ui.review.count;
+  return !c || c === 'all' ? 0 : (Number(c) || 0);
+}
+
+function reviewQueueItems() {
+  return Core.reviewQueue(S.progress, reviewUntil()).filter((x) => QIDX[x.qid]);
+}
+
+function reviewPoolIds() {
+  return reviewQueueItems().map((x) => x.qid);
+}
+
+function reviewSelectedIds() {
+  const ids = reviewPoolIds();
+  const n = reviewLimit();
+  return n ? ids.slice(0, n) : ids;
+}
+
+/* khối chọn số câu + ngày ôn (dùng chung cho trang Ôn tập và chế độ "Đến hạn ôn") */
+function reviewOptionsFields(prefix) {
+  const p = prefix || 'rv-';
+  const today = Core.today();
+  const until = reviewUntil();
+  const chip = (days, text) => {
+    const d = Core.addDays(today, days);
+    return '<button class="' + (d === until ? '' : 'secondary ') + 'sm" data-act="review-until" data-days="' + days + '">' + text + '</button>';
+  };
+  return '<div class="formgrid three">' +
+    selectField(p + 'count', 'Số câu', [['all', 'Tất cả câu đến hạn'], [10, '10 câu'], [20, '20 câu'], [30, '30 câu'], [50, '50 câu']], S.ui.review.count || 'all') +
+    '<div class="field"><label for="' + p + 'until">Ôn câu đến hạn tính tới ngày</label>' +
+      '<input type="date" id="' + p + 'until" data-ui="' + p + 'until" value="' + esc(until) + '"></div>' +
+    '<div class="field"><label>Chọn nhanh ngày</label><div class="actions">' +
+      chip(0, 'Hôm nay') + chip(3, '+3 ngày') + chip(7, '+7 ngày') + '</div></div>' +
+    '</div>' +
+    '<div class="tiny">Chọn hôm nay để ôn đúng lịch; chọn ngày sau để ôn trước các câu sắp đến hạn. ' +
+    'Khi giới hạn số câu, hệ thống ưu tiên câu quá hạn lâu nhất rồi tới hộp thấp nhất.</div>';
+}
+
 function renderReviews() {
-  const due = STATS.dueIds.slice().sort();
+  const today = Core.today();
+  const until = reviewUntil();
+  const custom = until !== today;
+  const items = reviewQueueItems();
+  const selected = reviewSelectedIds();
+  const picked = {};
+  selected.forEach((qid) => { picked[qid] = true; });
   const soon = Object.keys(S.progress || {})
-    .filter((qid) => QIDX[qid] && S.progress[qid].due && S.progress[qid].due > Core.today())
+    .filter((qid) => QIDX[qid] && S.progress[qid].due && S.progress[qid].due > until)
     .map((qid) => ({ qid: qid, due: S.progress[qid].due, box: S.progress[qid].box || 0 }))
     .sort((a, b) => a.due.localeCompare(b.due))
     .slice(0, 20);
 
-  $('reviewDueLabel').textContent = due.length + ' đến hạn';
+  if ($('reviewControls')) $('reviewControls').innerHTML = reviewOptionsFields();
 
-  const dueHtml = due.length ? due.map((qid) => {
+  $('reviewDueLabel').textContent = selected.length + ' câu sẽ ôn';
+  $('reviewDueLabel').className = 'pill ' + (selected.length ? (custom ? 'amber' : 'red') : 'muted');
+  if ($('reviewStartHint')) {
+    $('reviewStartHint').textContent = selected.length
+      ? selected.length + '/' + items.length + ' câu · ' + (custom ? 'tới ' + Core.fmtDate(until) : 'hôm nay ' + Core.fmtDate(today))
+      : 'Không có câu nào đến hạn tới ngày này';
+  }
+  if ($('reviewStartBtn')) $('reviewStartBtn').disabled = !selected.length;
+
+  const dueHtml = items.length ? items.map((x) => {
+    const qid = x.qid;
     const q = QIDX[qid];
     const p = S.progress[qid] || {};
+    const late = x.due <= today;
     return '<div class="listitem">' +
       '<div class="card-head" style="margin-bottom:6px">' +
-        '<span class="pill red">Đến hạn ' + esc(Core.fmtDate(p.due)) + '</span>' +
-        '<span class="tiny">Hộp ' + ((p.box || 0) + 1) + '/5 · ' + esc(q.chapter ? chName(q.chapter) : 'Chưa rõ chương') + '</span>' +
+        '<span class="pill ' + (late ? 'red' : 'amber') + '">' + (late ? 'Đến hạn ' : 'Ôn trước · ') + esc(Core.fmtDate(x.due)) + '</span>' +
+        '<span class="tiny">Hộp ' + ((p.box || 0) + 1) + '/5 · ' + esc(q.chapter ? chName(q.chapter) : 'Chưa rõ chương') +
+          (picked[qid] || !selected.length ? '' : ' · ngoài nhóm đã chọn') + '</span>' +
       '</div>' +
       '<h3>' + withImages(q.text) + '</h3>' +
       '<div class="actions"><button class="sm" data-act="practice-one" data-qid="' + esc(qid) + '">Ôn câu này</button></div>' +
     '</div>';
-  }).join('') : '<div class="empty">Hôm nay không có câu nào đến hạn. Hãy luyện thêm để tạo lịch ôn mới.</div>';
+  }).join('') : '<div class="empty">' + (custom
+    ? 'Không có câu nào đến hạn tính tới ngày ' + esc(Core.fmtDate(until)) + '.'
+    : 'Hôm nay không có câu nào đến hạn. Hãy luyện thêm để tạo lịch ôn mới.') + '</div>';
 
   $('reviewList').innerHTML = dueHtml +
     (soon.length
@@ -2181,9 +2258,20 @@ function handleAction(act, el) {
       startQuick(ids, 'Luyện câu từng sai', { mode: 'wrong' });
       break;
     }
-    case 'practice-due':
-      startQuick(STATS.dueIds.slice(), 'Ôn câu đến hạn', { mode: 'due' });
+    case 'practice-due': {
+      const ids = reviewSelectedIds();
+      const until = reviewUntil();
+      const custom = until !== Core.today();
+      startQuick(Core.shuffle(ids), 'Ôn đến hạn · ' + ids.length + ' câu' + (custom ? ' · tới ' + Core.fmtDate(until) : ''), { mode: 'due' });
       break;
+    }
+    case 'review-until': {
+      if (!S.ui.review) S.ui.review = { count: 'all', until: '' };
+      S.ui.review.until = Core.addDays(Core.today(), Number(ds.days) || 0);
+      save();
+      if (CUR === 'review') renderReviews(); else renderExamSetup();
+      break;
+    }
     case 'practice-one': {
       const qid = ds.qid;
       startQuick([qid], 'Ôn 1 câu · ' + (QIDX[qid] && QIDX[qid].chapter ? chName(QIDX[qid].chapter) : 'luyện tập'), { mode: 'due' });
@@ -2326,6 +2414,20 @@ function bindEvents() {
     if (ds.ui === 'ex-count2') { S.ui.count = t.value === 'all' ? 'all' : Number(t.value); save(); renderExamSetup(); return; }
     if (ds.ui === 'ex-minutes') { S.settings.examMinutes = Number(t.value) || 60; save(); renderExamSetup(); return; }
     if (ds.ui === 'shuffle') { S.ui.shuffle = t.value === '1'; save(); return; }
+    if (ds.ui === 'rv-count' || ds.ui === 'ex-rv-count') {
+      if (!S.ui.review) S.ui.review = { count: 'all', until: '' };
+      S.ui.review.count = t.value === 'all' ? 'all' : Number(t.value);
+      save();
+      if (CUR === 'review') renderReviews(); else renderExamSetup();
+      return;
+    }
+    if (ds.ui === 'rv-until' || ds.ui === 'ex-rv-until') {
+      if (!S.ui.review) S.ui.review = { count: 'all', until: '' };
+      S.ui.review.until = t.value || '';
+      save();
+      if (CUR === 'review') renderReviews(); else renderExamSetup();
+      return;
+    }
     if (ds.ch !== undefined) {
       const ch = Number(ds.ch);
       const arr = S.ui.chapters || [];
@@ -2438,6 +2540,11 @@ window.StudyDesk = {
     renderExam: renderExam,
     renderExamSetup: renderExamSetup,
     bankFilters: bankFilters,
+    reviewUntil: reviewUntil,
+    reviewQueueItems: reviewQueueItems,
+    reviewPoolIds: reviewPoolIds,
+    reviewSelectedIds: reviewSelectedIds,
+    renderReviews: renderReviews,
     saveQuestion: saveQuestion,
     refresh: refresh,
     setMode: (m) => { S.ui.mode = m; renderExamSetup(); },

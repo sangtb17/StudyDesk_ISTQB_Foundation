@@ -125,6 +125,18 @@ eq('dueReviews lọc đúng hạn', Core.dueReviews({
   a: { due: '2026-03-01' }, b: { due: '2026-03-05' }, c: { due: '' }
 }, '2026-03-02').sort(), ['a']);
 
+/* hàng đợi ôn tập: quá hạn lâu nhất trước → hộp thấp trước; lọc theo ngày muốn ôn */
+const rq = Core.reviewQueue({
+  a: { due: '2026-03-01', box: 2 }, b: { due: '2026-03-01', box: 0 }, c: { due: '2026-02-28', box: 4 },
+  d: { due: '2026-03-10', box: 1 }, e: { box: 0 }, f: null
+}, '2026-03-02');
+eq('reviewQueue lọc tới ngày + sắp ưu tiên', rq.map((x) => x.qid), ['c', 'b', 'a']);
+eq('reviewQueue giữ due/box', [rq[0].due, rq[0].box], ['2026-02-28', 4]);
+eq('reviewQueue an toàn null', Core.reviewQueue(null, '2026-03-02'), []);
+eq('reviewQueue mặc định hôm nay', Core.reviewQueue({ a: { due: Core.today(), box: 0 } }).map((x) => x.qid), ['a']);
+const dueBuilt = Core.buildExam({ mode: 'due', dueIds: ['c', 'b', 'a'], count: 2, shuffleQ: false });
+eq('buildExam chế độ đến hạn cắt N theo thứ tự ưu tiên', dueBuilt.qids, ['c', 'b']);
+
 /* ═══════════ 5. thống kê ═══════════ */
 const todayStr = Core.today();
 const yest = Core.addDays(todayStr, -1);

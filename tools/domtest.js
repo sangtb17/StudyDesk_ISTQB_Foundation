@@ -272,7 +272,7 @@ ok('Thi thử có giới hạn thời gian', !!sess && sess.limitSec > 0, sess &
 ok('Runner render phương án', (elements.get('examRunner').innerHTML || '').indexOf('choice') > 0);
 
 /* đề lấy ngẫu nhiên → đảm bảo câu đầu là câu MỘT đáp án để kiểm tra ghi tiến độ không bị flaky */
-(function forceSingleAnswerFirst() {
+function forceSingleAnswerFirst() {
   const qids = T.getSession() ? T.getSession().qids : [];
   const isMulti = (id) => {
     const q = sandbox.StudyDesk.bank.questions.find((x) => x.id === id);
@@ -282,7 +282,8 @@ ok('Runner render phương án', (elements.get('examRunner').innerHTML || '').in
     const j = qids.findIndex((id) => !isMulti(id));
     if (j > 0) { const t = qids[0]; qids[0] = qids[j]; qids[j] = t; }
   }
-})();
+}
+forceSingleAnswerFirst();
 
 const q0 = T.getSession() ? T.getSession().qids[0] : null;
 step('chooseAnswer(0)', () => T.chooseAnswer(0));
@@ -304,6 +305,7 @@ ok('Câu chưa trả lời tính là sai', st2.attempts[0].correct <= 1, st2.att
 /* luyện tập tức thì */
 step('practice: go(exam) + start', () => { T.go('exam'); T.setMode('practice'); T.setCount(5); T.startExam(); });
 ok('Practice bật instant feedback', !!T.getSession() && T.getSession().instant === true);
+forceSingleAnswerFirst();   // tránh flaky khi câu đầu random là câu nhiều đáp án
 step('trả lời trong practice', () => T.chooseAnswer(1));
 ok('Practice hiện feedback', (elements.get('examRunner').innerHTML || '').indexOf('feedback') > 0);
 step('kết thúc practice', () => { T.getState().session = null; T.renderExam(); });
@@ -495,6 +497,63 @@ ok('Click "Ôn tập" hiển thị danh sách', (elements.get('reviewList').inne
 const failsBeforeDue = fails.length;
 click({ act: 'practice-due' });
 ok('Click "Ôn ngay câu đến hạn" không lỗi', fails.length === failsBeforeDue);
+
+/* ═══ ÔN TẬP CÁCH QUÃNG: chọn số câu cần ôn + chọn ngày muốn ôn ═══ */
+const RV = sandbox.StudyDesk.core;
+const rvToday = RV.today();
+const rvBankQs = sandbox.StudyDesk.bank.questions
+  .filter((q) => !Array.isArray(q.answers) || q.answers.length < 2).slice(0, 4);
+ok('Có đủ 4 câu đơn để kiểm thử ôn tập', rvBankQs.length === 4, rvBankQs.length);
+rvBankQs.forEach((q, i) => {
+  T.getState().progress[q.id] = {
+    seen: 1, correct: 0, box: i % 3,
+    due: i < 3 ? RV.addDays(rvToday, -i) : RV.addDays(rvToday, 1),
+    lastSeen: RV.addDays(rvToday, -3)
+  };
+});
+T.getState().ui.review = { count: 'all', until: '' };
+click({ act: 'go', view: 'review' });
+ok('Ôn tập: khối tuỳ chọn có chọn số câu + ngày',
+  /data-ui="rv-count"/.test(elements.get('reviewControls').innerHTML || '') &&
+  /data-ui="rv-until"/.test(elements.get('reviewControls').innerHTML || ''));
+ok('Ôn tập mặc định: lấy 3 câu đến hạn hôm nay', T.reviewPoolIds().length === 3, T.reviewPoolIds());
+ok('Ôn tập: câu quá hạn lâu nhất đứng đầu', T.reviewPoolIds()[0] === rvBankQs[2].id, T.reviewPoolIds());
+ok('Ôn tập: pill hiện số câu sẽ ôn', /3 câu sẽ ôn/.test(elements.get('reviewDueLabel').textContent || ''),
+  elements.get('reviewDueLabel').textContent);
+const rvTodayPool = T.reviewPoolIds();
+ok('Ôn tập: câu sắp đến hạn (ngày mai) chưa vào danh sách hôm nay',
+  rvTodayPool.indexOf(rvBankQs[3].id) < 0, rvTodayPool);
+click({ act: 'review-until', days: '3' });
+ok('Ôn tập: chip +3 ngày → until = hôm nay + 3', T.getState().ui.review.until === RV.addDays(rvToday, 3),
+  T.getState().ui.review.until);
+ok('Ôn tập: chọn ngày tương lai kéo cả câu sắp đến hạn (ôn trước)',
+  T.reviewPoolIds().indexOf(rvBankQs[3].id) >= 0 && T.reviewPoolIds().length > rvTodayPool.length,
+  T.reviewPoolIds());
+ok('Ôn tập: câu ôn trước có nhãn Ôn trước', /Ôn trước/.test(elements.get('reviewList').innerHTML || ''));
+click({ act: 'review-until', days: '0' });
+ok('Ôn tập: chip Hôm nay đưa until về hôm nay', T.getState().ui.review.until === rvToday, T.getState().ui.review.until);
+T.getState().ui.review.count = 2;
+ok('Ôn tập: giới hạn 2 câu ưu tiên quá hạn lâu nhất', T.reviewSelectedIds(), [rvBankQs[2].id, rvBankQs[1].id]);
+click({ act: 'go', view: 'review' });
+ok('Ôn tập: câu ngoài nhóm đã chọn được ghi chú', /ngoài nhóm đã chọn/.test(elements.get('reviewList').innerHTML || ''));
+click({ act: 'practice-due' });
+ok('Ôn tập: bắt đầu ôn đúng 2 câu đã chọn', !!T.getSession() && T.getSession().qids.length === 2,
+  T.getSession() && T.getSession().qids.length);
+ok('Ôn tập: session chế độ đến hạn', !!T.getSession() && T.getSession().mode === 'due', T.getSession() && T.getSession().mode);
+ok('Ôn tập: nhãn bài có số câu', /Ôn đến hạn · 2 câu/.test((T.getSession() || {}).label || ''), (T.getSession() || {}).label);
+/* chế độ "Đến hạn ôn" ở Làm đề dùng chung tuỳ chọn */
+T.getState().session = null;
+click({ act: 'go', view: 'exam' });
+click({ act: 'set-mode', mode: 'due' });
+ok('Làm đề: chế độ Đến hạn ôn có chọn số câu + ngày',
+  /data-ui="ex-rv-count"/.test(elements.get('examModePanel').innerHTML || '') &&
+  /data-ui="ex-rv-until"/.test(elements.get('examModePanel').innerHTML || ''));
+click({ act: 'start-exam' });
+ok('Làm đề: Đến hạn ôn cũng giới hạn 2 câu', !!T.getSession() && T.getSession().qids.length === 2,
+  T.getSession() && T.getSession().qids.length);
+T.getState().session = null;
+T.getState().ui.review = { count: 'all', until: '' };
+click({ act: 'set-mode', mode: 'practice' });
 
 /* ═══ CÂU NHIỀU ĐÁP ÁN: chọn đủ 2 mới tính đúng (chấm theo tập hợp) ═══ */
 const Core = sandbox.StudyDesk.core;

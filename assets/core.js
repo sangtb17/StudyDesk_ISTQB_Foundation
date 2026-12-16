@@ -103,8 +103,9 @@
       if (count) pool = pool.slice(0, count);
     } else if (mode === 'due') {
       pool = (opts.dueIds || []).slice();
-      if (opts.shuffleQ !== false) pool = shuffle(pool);
+      /* dueIds do app truyền vào đã sắp theo ưu tiên (quá hạn lâu nhất trước) → cắt N trước rồi mới trộn */
       if (count) pool = pool.slice(0, count);
+      if (opts.shuffleQ !== false) pool = shuffle(pool);
     } else {
       const chs = (opts.chapters && opts.chapters.length) ? opts.chapters.map(Number) : null;
       pool = questions
@@ -198,6 +199,20 @@
     const d = dateStr || today();
     return Object.keys(progress || {})
       .filter((qid) => progress[qid] && progress[qid].due && progress[qid].due <= d);
+  }
+
+  /* hàng đợi ôn tập tính tới ngày `dateStr`:
+     quá hạn lâu nhất trước → hộp thấp trước → mã câu (đúng thứ tự ưu tiên Leitner) */
+  function reviewQueue(progress, dateStr) {
+    const d = dateStr || today();
+    const out = [];
+    Object.keys(progress || {}).forEach((qid) => {
+      const p = progress[qid];
+      if (!p || !p.due || p.due > d) return;
+      out.push({ qid: qid, due: p.due, box: Number(p.box) || 0 });
+    });
+    out.sort((a, b) => String(a.due).localeCompare(String(b.due)) || (a.box - b.box) || a.qid.localeCompare(b.qid));
+    return out;
   }
 
   /* ───────── thống kê & tiến độ ───────── */
@@ -534,6 +549,7 @@
     bumpMistake: bumpMistake,
     normalizeShards: normalizeShards,
     dueReviews: dueReviews,
+    reviewQueue: reviewQueue,
     computeStats: computeStats,
     heatmapSeries: heatmapSeries,
     migrateV1: migrateV1,

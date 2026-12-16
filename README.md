@@ -33,8 +33,8 @@ Web_Learn/
 │  └─ img/                              # 61 hình trích từ đề gốc
 ├─ tools/
 │  ├─ extract-bank.js                   # .doc/.docx → bank.js + assets/img + báo cáo QA
-│  ├─ selftest.js                       # test logic + bất biến dữ liệu (138 assert)
-│  ├─ domtest.js                        # smoke test UI bằng DOM giả lập (139 assert)
+│  ├─ selftest.js                       # test logic + bất biến dữ liệu (143 assert)
+│  ├─ domtest.js                        # smoke test UI bằng DOM giả lập (156 assert)
 │  └─ _inspect.js                       # soi nhanh 1 file đề khi cần debug
 ├─ reports/bank-qa.md                   # báo cáo chất lượng ngân hàng câu hỏi
 ├─ Theo_Chuong/ · Bo_de/                # file đề gốc (.doc = HTML export, .docx = Word)
@@ -51,7 +51,7 @@ Web_Learn/
 | **Theo chương** | Chọn 1 hoặc nhiều chương (1→6) để luyện sâu |
 | **Luyện tập** | Hiện đáp án + lời giải ngay khi chọn |
 | **Câu từng sai** | Chỉ các câu trong sổ lỗi chưa khắc phục |
-| **Đến hạn ôn** | Câu cần ôn theo lịch cách quãng |
+| **Đến hạn ôn** | Câu cần ôn theo lịch cách quãng; chọn số câu (tất cả/10/20/30/50) và ngày muốn ôn (mặc định hôm nay) |
 
 Trong khi làm bài: thanh tiến độ, **bảng câu hỏi** (đã làm / chưa làm / đánh dấu), cờ ⚑, xoá lựa chọn, ảnh câu hỏi click để phóng to.
 
@@ -137,6 +137,10 @@ Trong *Dữ liệu & cài đặt → Đồng bộ Google Drive* luôn có dòng 
 - **Câu hay sai**: câu có ≥2 lần làm mà độ chính xác < 60% → nút “Luyện nhóm câu này”.
 - **Lịch sử** từng lượt thi có nút *Xem* → mở lại đúng bài đó với đáp án đã chọn.
 - **Ôn tập cách quãng (Leitner 5 hộp)**: đúng → 1 → 3 → 7 → 14 → 30 ngày; sai → về hộp 1.
+  Trang *Ôn tập* cho chọn **số câu** (tất cả/10/20/30/50) và **ngày muốn ôn** (hoặc chip *Hôm nay / +3 ngày / +7 ngày*):
+  lấy mọi câu có `due ≤ ngày đã chọn` — chọn hôm nay = ôn đúng lịch, chọn ngày sau = ôn trước câu sắp đến hạn.
+  Khi giới hạn số câu, ưu tiên **câu quá hạn lâu nhất → hộp thấp nhất → mã câu**, sau đó mới trộn thứ tự làm bài.
+  Tuỳ chọn này dùng chung với chế độ **Đến hạn ôn** ở trang *Làm đề*.
 
 Trả lời đúng/sai được tính vào tiến độ **ngay khi chọn** (không phải chờ nộp bài) — nên có thể thoát giữa bài mà không mất dữ liệu.
 
@@ -172,8 +176,8 @@ dedupe theo nội dung và ghi báo cáo vào `reports/bank-qa.md`.
 ## 8. Kiểm thử
 
 ```powershell
-node tools/selftest.js     # 138 assert: ngày tháng, chấm điểm, buildExam, SRS, thống kê, migrate, bộ đếm theo thiết bị, merge đối xứng + hội tụ, so sánh đồng bộ, bất biến bank
-node tools/domtest.js      # 139 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, chọn 2 đáp án, nộp bài, các view, đăng nhập + kéo/đẩy + so sánh/ghi đè Drive)
+node tools/selftest.js     # 143 assert: ngày tháng, chấm điểm, buildExam, SRS, thống kê, migrate, bộ đếm theo thiết bị, merge đối xứng + hội tụ, so sánh đồng bộ, bất biến bank, hàng đợi ôn tập (reviewQueue)
+node tools/domtest.js      # 156 assert: chạy thật app.js trên DOM giả lập (dashboard, thi, chọn 2 đáp án, nộp bài, các view, chọn số câu/ngày ôn, đăng nhập + kéo/đẩy + so sánh/ghi đè Drive)
 node --check assets/app.js; node --check assets/sync.js   # kiểm tra cú pháp
 ```
 
